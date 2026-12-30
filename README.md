@@ -1,4 +1,6 @@
-# catt-qt 6.2
+# catt-qt
+
+![Screenshot](img/demo.png)
 
 A KDE/Kirigami Chromecast controller with four input routes, seekable progressive playback, audio/subtitle track selection for multi-track MKV files, and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC.
 
