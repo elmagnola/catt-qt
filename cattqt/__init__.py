@@ -2,7 +2,7 @@
 
 __author__ = "Scott Moreau"
 __email__ = "oreaus@gmail.com"
-__version__ = "6.1"
+__version__ = "6.2"
 
 
 def main() -> None:

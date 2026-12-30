@@ -7,6 +7,9 @@ from pathlib import Path
 import subprocess
 
 
+TEXT_SUBTITLE_CODECS = frozenset({"ass", "ssa", "subrip", "mov_text", "webvtt"})
+
+
 @dataclass(frozen=True)
 class MediaInfo:
     video_codec: str
@@ -15,9 +18,11 @@ class MediaInfo:
     height: int
     frames_per_second: float
     duration: float | None
+    audio_stream_count: int = 0
+    subtitle_codecs: tuple[str, ...] = ()
 
 
-def probe_media(source: Path) -> MediaInfo:
+def probe_media(source: Path, audio_index: int = 0) -> MediaInfo:
     command = [
         "ffprobe", "-v", "error", "-show_entries",
         "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration",
@@ -30,7 +35,16 @@ def probe_media(source: Path) -> MediaInfo:
         data = json.loads(result.stdout)
         streams = data["streams"]
         video = next(stream for stream in streams if stream.get("codec_type") == "video")
-        audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), None)
+        audio_streams = [
+            stream for stream in streams if stream.get("codec_type") == "audio"
+        ]
+        subtitle_codecs = tuple(
+            stream.get("codec_name") or "unknown"
+            for stream in streams if stream.get("codec_type") == "subtitle"
+        )
+        if audio_index < 0 or audio_index >= max(1, len(audio_streams)):
+            raise RuntimeError(f"Audio track {audio_index} does not exist in {source}")
+        audio = audio_streams[audio_index] if audio_streams else None
         try:
             rate = Fraction(video.get("r_frame_rate") or "30/1")
             # Some containers report 0/0; this value only sizes the output GOP.
@@ -45,6 +59,8 @@ def probe_media(source: Path) -> MediaInfo:
             height=int(video.get("height") or 0),
             frames_per_second=fps,
             duration=float(duration) if duration and duration != "N/A" else None,
+            audio_stream_count=len(audio_streams),
+            subtitle_codecs=subtitle_codecs,
         )
     except (KeyError, StopIteration, TypeError, ValueError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Could not read media information for {source}: {error}") from error
@@ -61,6 +77,7 @@ def build_ffmpeg_command(
     vaapi_device: str,
     quality: int,
     start_at: float = 0,
+    audio_index: int = 0,
 ) -> list[str]:
     playlist = output_directory / "stream.m3u8"
     command = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
@@ -73,7 +90,9 @@ def build_ffmpeg_command(
         # Input seeking is accurate while transcoding and makes the new HLS
         # timeline start at zero; the GUI adds start_at back for display.
         command += ["-ss", str(start_at)]
-    command += ["-i", str(source), "-map", "0:v:0", "-map", "0:a:0?"]
+    command += [
+        "-i", str(source), "-map", "0:v:0", "-map", f"0:a:{audio_index}?",
+    ]
 
     gop_size = max(1, round(info.frames_per_second * segment_duration))
     if encoder == "copy":
@@ -106,5 +125,24 @@ def build_ffmpeg_command(
         "-hls_segment_type", "mpegts",
         "-hls_segment_filename", str(output_directory / "segment-%05d.ts"),
         str(playlist),
+    ]
+    return command
+
+
+def build_subtitle_command(
+    source: Path, output_path: Path, subtitle_index: int, start_at: float = 0
+) -> list[str]:
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
+        "-i", str(source),
+    ]
+    if start_at > 0:
+        # Output seeking drops earlier cues and shifts the rest onto the new
+        # zero-based timeline. Input seeking leaves original subtitle times.
+        command += ["-ss", str(start_at)]
+    command += [
+        "-map", f"0:s:{subtitle_index}",
+        "-c:s", "webvtt",
+        "-f", "webvtt", str(output_path),
     ]
     return command

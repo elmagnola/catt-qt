@@ -5,12 +5,41 @@ import math
 import subprocess
 import sys
 
+from .relay.media import TEXT_SUBTITLE_CODECS
 
-def probe_video_codec_and_duration(source):
+
+def _probe_tracks(streams, codec_type):
+    tracks = []
+    for stream in streams:
+        if stream.get("codec_type") != codec_type:
+            continue
+        index = len(tracks)
+        tags = stream.get("tags") or {}
+        codec = stream.get("codec_name") or "unknown"
+        language = tags.get("language") or ""
+        title = tags.get("title") or ""
+        name = title or language or f"{codec_type.title()} {index + 1}"
+        details = [value for value in (language if title else "", codec) if value]
+        if details:
+            name += " (" + ", ".join(details) + ")"
+        tracks.append({
+            "id": index,
+            "name": name,
+            "language": language,
+            "codec": codec,
+            "default": bool((stream.get("disposition") or {}).get("default")),
+            "supported": codec_type != "subtitle" or codec in TEXT_SUBTITLE_CODECS,
+        })
+    return tracks
+
+
+def probe_source_details(source):
     result = subprocess.run(
         [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=codec_name:format=duration",
+            "ffprobe", "-v", "error",
+            "-show_entries",
+            "stream=codec_type,codec_name:stream_tags=language,title:"
+            "stream_disposition=default:format=duration",
             "-of", "json", source,
         ],
         capture_output=True,
@@ -22,18 +51,31 @@ def probe_video_codec_and_duration(source):
     try:
         data = json.loads(result.stdout)
         streams = data["streams"]
-        codec = streams[0]["codec_name"] if streams else None
+        video = next(
+            (stream for stream in streams if stream.get("codec_type") == "video"),
+            None,
+        )
         value = data.get("format", {}).get("duration")
         duration = float(value) if value and value != "N/A" else 0.0
         if not math.isfinite(duration) or duration < 0:
             duration = 0.0
-        return codec, duration
+        return {
+            "codec": video.get("codec_name") if video else None,
+            "duration": duration,
+            "audio_tracks": _probe_tracks(streams, "audio"),
+            "subtitle_tracks": _probe_tracks(streams, "subtitle"),
+        }
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise RuntimeError("ffprobe returned invalid stream information") from error
 
 
+def probe_video_codec_and_duration(source):
+    details = probe_source_details(source)
+    return details["codec"], details["duration"]
+
+
 def probe_video_codec(source):
-    return probe_video_codec_and_duration(source)[0]
+    return probe_source_details(source)["codec"]
 
 
 def _relay_command(settings, verbose):
@@ -63,7 +105,8 @@ def _extra_args(settings):
 
 
 def relay_arguments(
-    source, device, settings, *, title="", seek_to=0, start_at=0, verbose=False
+    source, device, settings, *, title="", seek_to=0, start_at=0, verbose=False,
+    audio_track=0, subtitle_track=-1, subtitle_language="und",
 ):
     try:
         mode = settings["transcode_mode"]
@@ -71,11 +114,18 @@ def relay_arguments(
         segment_duration = float(settings["transcode_segment_duration"])
         seek_to = float(seek_to)
         start_at = float(start_at)
+        audio_track = int(audio_track)
+        subtitle_track = int(subtitle_track)
         extra_args = _extra_args(settings)
     except KeyError as error:
         raise RuntimeError(f"Missing transcode setting: {error.args[0]}") from error
     except (TypeError, ValueError) as error:
         raise RuntimeError(f"Invalid transcode settings: {error}") from error
+    if audio_track < 0 or subtitle_track < -1:
+        raise RuntimeError("Invalid audio or subtitle track selection")
+    if not isinstance(subtitle_language, str) or not subtitle_language.strip():
+        raise RuntimeError("Subtitle language must not be empty")
+    subtitle_language = subtitle_language.strip()
     if mode not in ("progressive", "vod"):
         raise RuntimeError("transcode_mode must be 'progressive' or 'vod'")
     if encoder not in ("auto", "vaapi", "libx264", "copy"):
@@ -110,6 +160,13 @@ def relay_arguments(
         arguments += ["--seek-to", f"{seek_to:g}"]
     if start_at > 0:
         arguments += ["--start-at", f"{start_at:g}"]
+    if audio_track > 0:
+        arguments += ["--audio-track", str(audio_track)]
+    if subtitle_track >= 0:
+        arguments += [
+            "--subtitle-track", str(subtitle_track),
+            "--subtitle-language", subtitle_language,
+        ]
     return arguments
 
 

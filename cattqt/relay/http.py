@@ -96,6 +96,7 @@ class RelayRequestHandler(SimpleHTTPRequestHandler):
         **SimpleHTTPRequestHandler.extensions_map,
         ".m3u8": HLS_MIME_TYPE,
         ".ts": "video/mp2t",
+        ".vtt": "text/vtt; charset=utf-8",
     }
 
     def __init__(self, *args, **kwargs):

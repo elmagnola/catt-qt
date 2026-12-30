@@ -17,7 +17,12 @@ import uuid
 import pychromecast
 
 from .http import HLS_MIME_TYPE, RelayHTTPServer, completed_segment_count
-from .media import build_ffmpeg_command, probe_media
+from .media import (
+    TEXT_SUBTITLE_CODECS,
+    build_ffmpeg_command,
+    build_subtitle_command,
+    probe_media,
+)
 
 
 LOGGER = logging.getLogger("catt-qt-relay")
@@ -71,6 +76,7 @@ class CastSession:
         self.server_thread: threading.Thread | None = None
         self.temp_directory: tempfile.TemporaryDirectory | None = None
         self.url: str | None = None
+        self.subtitle_url: str | None = None
         self.playback_started = False
         self.playback_ended = False
         self.signal_number = signal.SIGINT
@@ -100,11 +106,11 @@ class CastSession:
         advertise_ip = self.args.advertise_ip or local_address_for(self.args.device)
         port = self.server.server_address[1]
         # A unique content ID lets the GUI discard late status from a relay
-        # that was terminated for a seek, even if the ephemeral port is reused.
-        self.url = (
-            f"http://{advertise_ip}:{port}/stream.m3u8"
-            f"?session={uuid.uuid4().hex}"
-        )
+        # that was terminated for a seek or track change, even if the port is reused.
+        session_id = uuid.uuid4().hex
+        base_url = f"http://{advertise_ip}:{port}"
+        self.url = f"{base_url}/stream.m3u8?session={session_id}"
+        self.subtitle_url = f"{base_url}/subtitle.vtt?session={session_id}"
         LOGGER.info("Serving %s", self.url)
 
     def start_child(self, command: list[str]) -> None:
@@ -140,25 +146,31 @@ class CastSession:
             self.stop_event.wait(0.1)
         raise InterruptedError
 
-    def wait_for_child(self) -> None:
+    def wait_for_child(self, *, require_playlist: bool = True) -> None:
         while not self.stop_event.is_set():
             code = self.child.poll()
             if code is not None:
                 if code:
                     raise RuntimeError(f"Media producer exited with code {code}")
-                if not completed_segment_count(self.server.playlist_path):
+                if require_playlist and not completed_segment_count(
+                    self.server.playlist_path
+                ):
                     raise RuntimeError("Media producer created an empty playlist")
                 return
             self.stop_event.wait(0.1)
         raise InterruptedError
 
     def play(self, *, live: bool, seek_to: float = 0) -> None:
+        subtitle_track = getattr(self.args, "subtitle_track", -1)
         self.cast.media_controller.play_media(
             self.url,
             HLS_MIME_TYPE,
             title=self.args.title,
             stream_type="LIVE" if live else "BUFFERED",
             current_time=seek_to if seek_to > 0 else None,
+            subtitles=self.subtitle_url if subtitle_track >= 0 else None,
+            subtitles_lang=getattr(self.args, "subtitle_language", "und"),
+            subtitles_mime="text/vtt",
         )
         deadline = time.monotonic() + 60
         while not self.stop_event.is_set():
@@ -266,6 +278,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--start-at", type=float, default=0,
         help="progressive input offset used when the GUI restarts for a seek",
     )
+    file_parser.add_argument("--audio-track", type=int, default=0)
+    file_parser.add_argument("--subtitle-track", type=int, default=-1)
+    file_parser.add_argument("--subtitle-language", default="und")
 
     live_parser = subparsers.add_parser(
         "live", help="Run gpu-screen-recorder with direct H.264/AAC HLS output"
@@ -297,6 +312,8 @@ def run_file(args, session: CastSession) -> int:
         raise RuntimeError(f"{source} does not exist")
     if not math.isfinite(args.seek_to) or not math.isfinite(args.start_at):
         raise RuntimeError("Seek positions must be finite")
+    if args.audio_track < 0 or args.subtitle_track < -1:
+        raise RuntimeError("Invalid audio or subtitle track selection")
     if args.seek_to < 0 or args.start_at < 0:
         raise RuntimeError("Seek positions must not be negative")
     if args.seek_to and args.mode != "vod":
@@ -305,7 +322,15 @@ def run_file(args, session: CastSession) -> int:
         raise RuntimeError("--start-at requires --mode progressive")
     if args.seek_to and args.start_at:
         raise RuntimeError("--seek-to and --start-at are mutually exclusive")
-    info = probe_media(source)
+    info = probe_media(source, audio_index=args.audio_track)
+    if args.subtitle_track >= len(info.subtitle_codecs):
+        raise RuntimeError(f"Subtitle track {args.subtitle_track} does not exist")
+    if args.subtitle_track >= 0:
+        codec = info.subtitle_codecs[args.subtitle_track]
+        if codec not in TEXT_SUBTITLE_CODECS:
+            raise RuntimeError(
+                f"Subtitle codec {codec} cannot be converted to WebVTT"
+            )
     encoder = select_encoder(args.encoder, info.video_codec, args.vaapi_device)
     LOGGER.info(
         "Input: %s video, %s audio; output: %s",
@@ -313,11 +338,18 @@ def run_file(args, session: CastSession) -> int:
     )
     directory = session.make_temp_directory()
     session.start_server(directory, paced=args.mode == "progressive")
+    if args.subtitle_track >= 0:
+        session.start_child(build_subtitle_command(
+            source, directory / "subtitle.vtt", args.subtitle_track,
+            start_at=args.start_at,
+        ))
+        session.wait_for_child(require_playlist=False)
+        session.child = None
     command = build_ffmpeg_command(
         source, directory, info, mode=args.mode,
         segment_duration=args.segment_duration, encoder=encoder,
         vaapi_device=args.vaapi_device, quality=args.quality,
-        start_at=args.start_at,
+        start_at=args.start_at, audio_index=args.audio_track,
     )
     session.args.title = args.title or source.stem
     session.start_child(command)

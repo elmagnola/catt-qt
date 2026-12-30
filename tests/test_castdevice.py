@@ -28,6 +28,95 @@ class ProcessCleanupTests(unittest.TestCase):
         )
 
 
+class TrackSelectionTests(unittest.TestCase):
+    def test_probe_selects_default_audio_and_requires_track_relay(self):
+        device = mock.Mock()
+        device._cast_request_serial = 1
+        details = {
+            "codec": "h264",
+            "duration": 100.0,
+            "audio_tracks": [
+                {"id": 0, "default": False},
+                {"id": 1, "default": True},
+            ],
+            "subtitle_tracks": [{"id": 0, "supported": True}],
+        }
+
+        CastDevice._cast_with_probe(
+            device, 1, "/video.mkv", {}, "", 0, details
+        )
+
+        self.assertEqual(device._active_audio_track, 1)
+        self.assertEqual(device._active_subtitle_track, -1)
+        self.assertTrue(device._needs_track_relay)
+        self.assertEqual(device._cast_with_codec.call_args.args[-1], "h264")
+
+    def test_multi_track_file_uses_relay_even_when_hevc_probe_is_not_needed(self):
+        device = mock.Mock()
+        device._cast_request_serial = 1
+        device._needs_track_relay = True
+        device._settings = {
+            "transcode_enabled": True,
+            "transcode_codecs": ["hevc"],
+            "relay_verbose": False,
+        }
+        device._active_audio_track = 1
+        device._active_subtitle_track = -1
+        device._selected_subtitle_language.return_value = "und"
+        arguments = ["relay", "--mode", "progressive"]
+
+        with mock.patch(
+            "cattqt.castdevice.relay_arguments", return_value=arguments
+        ) as relay_arguments:
+            CastDevice._cast_with_codec(
+                device, 1, "/video.mkv", False, {"transcode": False},
+                "", 0, "h264",
+            )
+
+        relay_arguments.assert_called_once()
+        self.assertTrue(device._track_control)
+        device._start_process.assert_called_once_with(arguments, relay=True)
+
+    def test_audio_selection_restarts_at_current_position(self):
+        device = mock.Mock()
+        device._track_control = True
+        device._active_audio_track = 0
+        device._audio_tracks = [{"id": 0}, {"id": 1}]
+        device._process = object()
+        device._position = 33.0
+        device._restart_relay_at.return_value = True
+
+        CastDevice.setAudioTrack(device, 1)
+
+        self.assertEqual(device._active_audio_track, 1)
+        device._restart_relay_at.assert_called_once_with(
+            33.0, message="Changing audio…"
+        )
+
+    def test_embedded_subtitle_restarts_but_bitmap_track_is_rejected(self):
+        device = mock.Mock()
+        device._track_control = True
+        device._active_subtitle_track = -1
+        device._subtitle_tracks = [
+            {"id": 0, "supported": True},
+            {"id": 1, "supported": False},
+        ]
+        device._process = object()
+        device._position = 33.0
+        device._restart_relay_at.return_value = True
+
+        CastDevice.setSubtitle(device, 0)
+        self.assertEqual(device._active_subtitle_track, 0)
+        device._restart_relay_at.assert_called_once_with(
+            33.0, message="Changing subtitles…"
+        )
+
+        device._restart_relay_at.reset_mock()
+        CastDevice.setSubtitle(device, 1)
+        self.assertEqual(device._active_subtitle_track, 0)
+        device._restart_relay_at.assert_not_called()
+
+
 class PlaybackTimingTests(unittest.TestCase):
     def test_local_duration_overrides_zero_length_live_status(self):
         status = SimpleNamespace(media_custom_data={}, duration=0)

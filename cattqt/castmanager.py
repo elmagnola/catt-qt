@@ -441,6 +441,11 @@ class CastManager(QObject):
             self.current.queuePrev()
 
     @Slot(int)
+    def setAudioTrack(self, track_id):
+        if self.current is not None:
+            self.current.setAudioTrack(track_id)
+
+    @Slot(int)
     def setSubtitle(self, track_id):
         if self.current is not None:
             self.current.setSubtitle(track_id)

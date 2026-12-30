@@ -55,20 +55,27 @@ Kirigami.ApplicationWindow {
                 enabled: !cast.busy
                 onTriggered: cast.rescan()
             },
-            // Subtitles only make sense while a device with tracks is
-            // connected; hiding it otherwise avoids a dead, greyed-out
-            // button permanently parked in the toolbar.
-            Kirigami.Action {
-                text: "Subtitles"
-                icon.name: "view-subtitle"
-                visible: cast.current !== null
-                         && cast.current.subtitleTracks.length > 0
-                onTriggered: subtitlesSheet.open()
-            },
             Kirigami.Action {
                 text: "Device"
                 icon.name: "help-about"
                 onTriggered: infoSheet.open()
+            },
+            Kirigami.Action {
+                objectName: "audioAction"
+                text: "Audio"
+                icon.name: "audio-card"
+                enabled: cast.current !== null
+                         && cast.current.trackControlAvailable
+                         && cast.current.audioTracks.length > 1
+                onTriggered: audioSheet.open()
+            },
+            Kirigami.Action {
+                objectName: "subtitlesAction"
+                text: "Subtitles"
+                icon.name: "view-subtitle"
+                enabled: cast.current !== null
+                         && cast.current.supportedSubtitleTrackCount > 0
+                onTriggered: subtitlesSheet.open()
             },
             Kirigami.Action {
                 text: "More"
@@ -169,9 +176,26 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    SubtitlesSheet {
-        id: subtitlesSheet
+    TrackSheet {
+        id: audioSheet
+        objectName: "audioSheet"
         parent: root.overlay.parent
+        title: "Audio tracks"
+        tracks: cast.current ? cast.current.audioTracks : []
+        activeTrack: cast.current ? cast.current.activeAudioTrack : -1
+        showOff: false
+        onTrackSelected: cast.setAudioTrack(trackId)
+    }
+
+    TrackSheet {
+        id: subtitlesSheet
+        objectName: "subtitlesSheet"
+        parent: root.overlay.parent
+        title: "Subtitles"
+        tracks: cast.current ? cast.current.subtitleTracks : []
+        activeTrack: cast.current ? cast.current.activeSubtitleTrack : -1
+        showOff: true
+        onTrackSelected: cast.setSubtitle(trackId)
     }
 
     InfoSheet {

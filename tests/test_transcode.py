@@ -26,7 +26,9 @@ class TranscodeTests(unittest.TestCase):
     @mock.patch("cattqt.transcode.subprocess.run")
     def test_probe_video_codec(self, run):
         run.return_value = subprocess.CompletedProcess(
-            [], 0, stdout='{"streams": [{"codec_name": "hevc"}]}', stderr=""
+            [], 0,
+            stdout='{"streams": [{"codec_type": "video", "codec_name": "hevc"}]}',
+            stderr="",
         )
         self.assertEqual(transcode.probe_video_codec("/video.mkv"), "hevc")
 
@@ -86,7 +88,7 @@ class TranscodeTests(unittest.TestCase):
     def test_probe_returns_codec_and_format_duration(self, run):
         run.return_value = subprocess.CompletedProcess(
             [], 0,
-            stdout='{"streams": [{"codec_name": "h264"}], '
+            stdout='{"streams": [{"codec_type": "video", "codec_name": "h264"}], '
                    '"format": {"duration": "42.5"}}',
             stderr="",
         )
@@ -105,6 +107,47 @@ class TranscodeTests(unittest.TestCase):
         self.assertEqual(
             transcode.probe_video_codec_and_duration("/audio.mp3"),
             (None, 0.0),
+        )
+
+    @mock.patch("cattqt.transcode.subprocess.run")
+    def test_probe_source_details_lists_audio_and_subtitle_tracks(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0,
+            stdout=(
+                '{"streams": ['
+                '{"codec_type": "video", "codec_name": "hevc"},'
+                '{"codec_type": "audio", "codec_name": "aac",'
+                ' "tags": {"language": "eng"}, "disposition": {"default": 0}},'
+                '{"codec_type": "audio", "codec_name": "ac3",'
+                ' "tags": {"language": "jpn", "title": "Director commentary"},'
+                ' "disposition": {"default": 1}},'
+                '{"codec_type": "subtitle", "codec_name": "subrip",'
+                ' "tags": {"language": "eng"}},'
+                '{"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle"}'
+                '], "format": {"duration": "42.5"}}'
+            ),
+            stderr="",
+        )
+
+        details = transcode.probe_source_details("/video.mkv")
+
+        self.assertEqual(details["codec"], "hevc")
+        self.assertEqual(details["duration"], 42.5)
+        self.assertEqual([track["id"] for track in details["audio_tracks"]], [0, 1])
+        self.assertTrue(details["audio_tracks"][1]["default"])
+        self.assertIn("Director commentary", details["audio_tracks"][1]["name"])
+        self.assertTrue(details["subtitle_tracks"][0]["supported"])
+        self.assertFalse(details["subtitle_tracks"][1]["supported"])
+
+    def test_relay_arguments_include_track_selection(self):
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7", relay_settings(),
+            audio_track=1, subtitle_track=2, subtitle_language="eng",
+        )
+        self.assertEqual(arguments[arguments.index("--audio-track") + 1], "1")
+        self.assertEqual(arguments[arguments.index("--subtitle-track") + 1], "2")
+        self.assertEqual(
+            arguments[arguments.index("--subtitle-language") + 1], "eng"
         )
 
     def test_start_at_preserves_progressive_mode_without_seek_to(self):

@@ -2,7 +2,11 @@ from pathlib import Path
 import unittest
 
 from cattqt.relay.http import PacedPlaylist, segment_uris
-from cattqt.relay.media import MediaInfo, build_ffmpeg_command
+from cattqt.relay.media import (
+    MediaInfo,
+    build_ffmpeg_command,
+    build_subtitle_command,
+)
 from cattqt.relay.session import select_encoder
 
 
@@ -58,6 +62,28 @@ class MediaCommandTests(unittest.TestCase):
         self.assertIn("scale_vaapi=format=nv12", command)
         self.assertEqual(command[command.index("-c:a") + 1], "copy")
         self.assertEqual(command[command.index("-g") + 1], "60")
+
+    def test_selected_audio_stream_is_mapped(self):
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), self.info, mode="progressive",
+            segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20, audio_index=1,
+        )
+        self.assertIn("0:a:1?", command)
+
+    def test_subtitle_command_extracts_selected_text_stream(self):
+        command = build_subtitle_command(
+            Path("/source.mkv"), Path("/output/subtitle.vtt"), 2
+        )
+        self.assertIn("0:s:2", command)
+        self.assertEqual(command[command.index("-c:s") + 1], "webvtt")
+        self.assertEqual(command[-1], "/output/subtitle.vtt")
+
+        sought = build_subtitle_command(
+            Path("/source.mkv"), Path("/output/subtitle.vtt"), 2, start_at=3
+        )
+        self.assertGreater(sought.index("-ss"), sought.index("-i"))
+        self.assertLess(sought.index("-ss"), sought.index("-map"))
 
     def test_start_at_places_input_seek_before_input(self):
         command = build_ffmpeg_command(

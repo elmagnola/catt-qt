@@ -1,4 +1,4 @@
-# catt-qt 6.1
+# catt-qt 6.2
 
 A KDE/Kirigami Chromecast controller with four input routes and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC.
 
@@ -10,7 +10,7 @@ Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt), with an 
 git clone https://github.com/elmagnola/catt-qt.git
 cd catt-qt
 makepkg -f
-sudo pacman -U catt-qt-6.1-1-any.pkg.tar.zst
+sudo pacman -U catt-qt-6.2-1-any.pkg.tar.zst
 catt-qt
 ```
 
@@ -28,12 +28,20 @@ Choose a route in the selector below the transport controls:
 
 | Route | Action |
 | --- | --- |
-| **Media file** | Choose **Browse** or enter an absolute path. H.264 and other supported media keep using `catt`. Detected HEVC is automatically transcoded to H.264 through VAAPI when available. |
+| **Media file** | Choose **Browse** or enter an absolute path. Single-track H.264 and other supported media keep using `catt`. HEVC and files needing audio/subtitle track control use the integrated relay. |
 | **Media URL** | Cast a direct audio/video URL through `catt`. |
 | **Web page** | Cast a web page through `catt`’s site receiver. |
 | **PipeWire screen / window** | Choose **Select & cast**, then pick a monitor, window, screen, or virtual desktop in KDE’s portal dialog. GPU Screen Recorder encodes H.264/AAC directly; the relay does not re-encode it. |
 
 HEVC detection and conversion are silent during ordinary casting. The status text only says **Casting…**. If probing fails, catt-qt quietly falls back to the normal direct-cast path.
+
+## Audio and subtitle tracks
+
+The **Audio** and **Subtitles** buttons sit between **Device** and **More**. They are gray when track selection is not applicable. Audio requires multiple streams; Subtitles is available when the receiver or file provides a usable text track.
+
+Multi-track local files use the relay from the start. The default audio stream (or the first stream) is selected initially, and embedded subtitles start off. Changing a track briefly restarts playback at the current position with the new selection. Seeking preserves the selected tracks.
+
+Audio is mapped directly from the selected MKV stream and copied when it is AAC, otherwise converted to AAC. ASS, SSA, SubRip, MOV_TEXT, and WebVTT subtitles are extracted as selectable WebVTT. Bitmap subtitles such as PGS and DVD are shown as unavailable rather than failing during playback. Receiver-provided subtitles on direct casts can still be toggled without a relay restart.
 
 ## Options and relay log
 
@@ -84,7 +92,7 @@ PipeWire capture is a true live stream: its duration label shows **LIVE**, and i
 
 - First/second-generation Chromecasts support H.264 High up to level 4.1, typically 1080p30. The relay does not automatically downscale or cap frame rate.
 - HLS live capture has several seconds of latency; it is not WebRTC-low-latency streaming.
-- Relay file casts use the first video and audio streams. Subtitle tracks and HDR tone mapping are not preserved.
+- Relay file casts use the first video stream and the selected audio stream. HDR tone mapping is not preserved; bitmap subtitles are not supported.
 - The temporary HTTP server is intended for a trusted LAN. Router client isolation or firewall rules can prevent the Chromecast from reaching the PC.
 
 For advanced standalone use, the same integrated engine is available as `catt-qt-relay --help`.
@@ -98,4 +106,4 @@ python3 -m unittest discover -s tests -t . -v
 makepkg -f
 ```
 
-The suite covers route selection, silent argument construction, playlist pacing, codec/duration probing, seek offsets and stale-status handling, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, forward/backward seeking, `FINISHED`, live capture, and absence of orphan processes after Stop.
+The suite covers route selection, silent argument construction, playlist pacing, codec/duration/track probing, audio mapping, WebVTT extraction, seek offsets and stale-status handling, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, forward/backward seeking, audio/subtitle changes, `FINISHED`, live capture, and absence of orphan processes after Stop.

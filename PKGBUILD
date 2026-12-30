@@ -1,7 +1,7 @@
 # Maintainer: Magnola
 # Build directly from the source tree; no source tarball is required.
 pkgname=catt-qt
-pkgver=6.1
+pkgver=6.2
 pkgrel=1
 pkgdesc="Kirigami Chromecast GUI with integrated H.264 HLS relay"
 arch=(any)

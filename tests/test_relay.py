@@ -2,6 +2,7 @@ from pathlib import Path
 import signal
 import subprocess
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -53,6 +54,25 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(events, ["terminate", "stop"])
 
 
+class TrackTests(unittest.TestCase):
+    def test_play_loads_selected_webvtt_subtitle(self):
+        session = bare_session()
+        session.args = SimpleNamespace(
+            title="Movie", subtitle_track=1, subtitle_language="eng"
+        )
+        session.url = "http://192.0.2.1/stream.m3u8?session=new"
+        session.subtitle_url = "http://192.0.2.1/subtitle.vtt?session=new"
+        session.cast = mock.Mock()
+        session.cast.media_controller.status.player_state = "PLAYING"
+
+        session.play(live=False)
+
+        kwargs = session.cast.media_controller.play_media.call_args.kwargs
+        self.assertEqual(kwargs["subtitles"], session.subtitle_url)
+        self.assertEqual(kwargs["subtitles_lang"], "eng")
+        self.assertEqual(kwargs["subtitles_mime"], "text/vtt")
+
+
 class ProbeTests(unittest.TestCase):
     @mock.patch("cattqt.relay.media.subprocess.run")
     def test_zero_frame_rate_has_a_gop_sizing_fallback(self, run):
@@ -67,6 +87,31 @@ class ProbeTests(unittest.TestCase):
         )
         info = probe_media(Path("/video.mkv"))
         self.assertEqual(info.frames_per_second, 30)
+
+    @mock.patch("cattqt.relay.media.subprocess.run")
+    def test_probe_selects_requested_audio_and_counts_subtitles(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0,
+            stdout=(
+                '{"streams": ['
+                '{"codec_type": "video", "codec_name": "h264",'
+                ' "width": 720, "height": 480, "r_frame_rate": "30/1"},'
+                '{"codec_type": "audio", "codec_name": "aac"},'
+                '{"codec_type": "audio", "codec_name": "ac3"},'
+                '{"codec_type": "subtitle", "codec_name": "subrip"},'
+                '{"codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle"}'
+                '], "format": {"duration": "10.0"}}'
+            ),
+            stderr="",
+        )
+
+        info = probe_media(Path("/video.mkv"), audio_index=1)
+
+        self.assertEqual(info.audio_codec, "ac3")
+        self.assertEqual(info.audio_stream_count, 2)
+        self.assertEqual(
+            info.subtitle_codecs, ("subrip", "hdmv_pgs_subtitle")
+        )
 
 
 if __name__ == "__main__":

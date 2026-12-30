@@ -10,11 +10,7 @@ import requests
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot, Qt
 
 from .tasks import run_async
-from .transcode import (
-    portal_arguments,
-    probe_video_codec_and_duration,
-    relay_arguments,
-)
+from .transcode import portal_arguments, probe_source_details, relay_arguments
 
 IDLE_PLAYER_STATES = ("IDLE", "UNKNOWN")
 FINISHED_IDLE_REASONS = ("FINISHED", "ERROR", "CANCELLED", "INTERRUPTED")
@@ -119,6 +115,8 @@ class CastDevice(QObject):
         self._relay_mode = None
         self._relay_offset = 0.0
         self._restart_on_seek = False
+        self._needs_track_relay = False
+        self._track_control = False
         self._awaiting_relay_content = False
         self._stale_relay_content_id = None
         self._volume = round(cast.status.volume_level * 100)
@@ -127,8 +125,10 @@ class CastDevice(QObject):
         self._title = ""
         self._artist = ""
         self._album = ""
+        self._audio_tracks = []
+        self._active_audio_track = -1
         self._subtitle_tracks = []
-        self._active_track_ids = []
+        self._active_subtitle_track = -1
         self._artwork_urls = []
         self._media_key = None
         self._preview_revision = 0
@@ -423,13 +423,31 @@ class CastDevice(QObject):
             status and (status.supports_queue_next or status.supports_queue_prev)
         )
 
+    @Property(bool, notify=changed)
+    def trackControlAvailable(self):
+        return self._track_control
+
+    @Property("QVariantList", notify=changed)
+    def audioTracks(self):
+        return self._audio_tracks
+
+    @Property(int, notify=changed)
+    def activeAudioTrack(self):
+        return self._active_audio_track
+
     @Property("QVariantList", notify=changed)
     def subtitleTracks(self):
         return self._subtitle_tracks
 
     @Property(int, notify=changed)
     def activeSubtitleTrack(self):
-        return self._active_track_ids[0] if self._active_track_ids else -1
+        return self._active_subtitle_track
+
+    @Property(int, notify=changed)
+    def supportedSubtitleTrackCount(self):
+        return sum(
+            bool(track.get("supported", True)) for track in self._subtitle_tracks
+        )
 
     @Property(str, notify=previewChanged)
     def previewSource(self):
@@ -465,6 +483,7 @@ class CastDevice(QObject):
             "contentId": status.content_id if status else "",
             "duration": _format_time(self._duration),
             "position": _format_time(self._position),
+            "audioTracks": str(len(self._audio_tracks)),
             "subtitles": str(len(self._subtitle_tracks)),
         }
         details.update(self._device_info)
@@ -508,8 +527,10 @@ class CastDevice(QObject):
         self._album = status.album_name or ""
         self._duration = _duration_of(status, self._local_duration)
         self._update_position(status)
-        self._subtitle_tracks = _normalise_tracks(status.subtitle_tracks)
-        self._active_track_ids = list(status.current_subtitle_tracks or [])
+        if not self._track_control:
+            self._subtitle_tracks = _normalise_tracks(status.subtitle_tracks)
+            active = list(status.current_subtitle_tracks or [])
+            self._active_subtitle_track = active[0] if active else -1
 
         if self._starting and (self._playing or self._paused):
             self._starting = False
@@ -705,36 +726,54 @@ class CastDevice(QObject):
         self._run_quietly(lambda: self._cast.media_controller.seek(seconds))
 
     def _restart_progressive_relay(self, seconds):
+        self._restart_relay_at(seconds, message="Seeking…")
+
+    def _restart_relay_at(self, seconds, *, message):
         source = self._relay_source
+        if source is None:
+            return False
+        seconds = max(0.0, float(seconds))
+        if self._duration > 0:
+            seconds = min(seconds, max(0.0, self._duration - 0.1))
         options = dict(self._relay_options)
         settings = dict(self._settings)
-        settings["transcode_mode"] = self._relay_mode or "progressive"
-        status = self._cast.media_controller.status
-        self._stale_relay_content_id = status.content_id if status else None
-        self._awaiting_relay_content = True
-        self.kill_process()
+        mode = self._relay_mode or settings["transcode_mode"]
+        settings["transcode_mode"] = mode
+        progressive = mode == "progressive"
         try:
             arguments = relay_arguments(
                 source,
                 self._ip,
                 settings,
                 title=self._relay_title,
-                start_at=seconds,
+                seek_to=0 if progressive else seconds,
+                start_at=seconds if progressive else 0,
                 verbose=options.get("verbose", settings["relay_verbose"]),
+                audio_track=max(0, self._active_audio_track),
+                subtitle_track=self._active_subtitle_track,
+                subtitle_language=self._selected_subtitle_language(),
             )
         except RuntimeError as error:
-            self._awaiting_relay_content = False
             self._set_message(str(error), timeout=8)
-            return
-        self._relay_offset = seconds
+            return False
+        status = self._cast.media_controller.status
+        self._stale_relay_content_id = status.content_id if status else None
+        self._awaiting_relay_content = True
+        self.kill_process()
+        self._relay_mode = mode
+        self._restart_on_seek = progressive
+        self._relay_offset = seconds if progressive else 0.0
+        self._position = seconds
+        self._last_tick = time.monotonic()
         self._seek_target = seconds
         self._seek_target_until = time.monotonic() + RELAY_SEEK_GRACE_SECONDS
         self._pending_seek = None
         self._starting = True
-        self._set_message("Seeking…", timeout=0)
+        self._set_message(message, timeout=0)
         self._start_process(arguments, relay=True)
         self.changed.emit()
         self.positionChanged.emit()
+        return self._process is not None
 
     @Slot(float)
     def seekRelative(self, delta):
@@ -775,12 +814,58 @@ class CastDevice(QObject):
         self._run_quietly(lambda: self._cast.set_volume_muted(muted))
 
     @Slot(int)
+    def setAudioTrack(self, track_id):
+        track_id = int(track_id)
+        if (
+            not self._track_control
+            or track_id == self._active_audio_track
+            or self._process is None
+            or not any(
+                track.get("id") == track_id for track in self._audio_tracks
+            )
+        ):
+            return
+        previous = self._active_audio_track
+        self._active_audio_track = track_id
+        if not self._restart_relay_at(self._position, message="Changing audio…"):
+            self._active_audio_track = previous
+        self.changed.emit()
+
+    @Slot(int)
     def setSubtitle(self, track_id):
-        if int(track_id) < 0:
+        track_id = int(track_id)
+        if self._track_control:
+            selected = next(
+                (
+                    track for track in self._subtitle_tracks
+                    if track.get("id") == track_id
+                ),
+                None,
+            )
+            if (
+                track_id == self._active_subtitle_track
+                or self._process is None
+                or track_id < -1
+                or (track_id >= 0 and (
+                    selected is None or not selected.get("supported", False)
+                ))
+            ):
+                return
+            previous = self._active_subtitle_track
+            self._active_subtitle_track = track_id
+            if not self._restart_relay_at(
+                self._position, message="Changing subtitles…"
+            ):
+                self._active_subtitle_track = previous
+            self.changed.emit()
+            return
+        self._active_subtitle_track = track_id
+        self.changed.emit()
+        if track_id < 0:
             self._run_quietly(self._cast.media_controller.disable_subtitle)
         else:
             self._run_quietly(
-                lambda: self._cast.media_controller.enable_subtitle(int(track_id))
+                lambda: self._cast.media_controller.enable_subtitle(track_id)
             )
 
     @Slot()
@@ -830,7 +915,7 @@ class CastDevice(QObject):
             self._starting = True
             self._set_message("Casting…", timeout=0)
             run_async(
-                lambda: probe_video_codec_and_duration(source),
+                lambda: probe_source_details(source),
                 lambda details: self._cast_with_probe(
                     request_serial, source, options, title, seek_to, details
                 ),
@@ -860,6 +945,12 @@ class CastDevice(QObject):
         self._relay_mode = None
         self._relay_offset = 0.0
         self._restart_on_seek = False
+        self._needs_track_relay = False
+        self._track_control = False
+        self._audio_tracks = []
+        self._active_audio_track = -1
+        self._subtitle_tracks = []
+        self._active_subtitle_track = -1
         self._awaiting_relay_content = False
         self._stale_relay_content_id = None
         self.changed.emit()
@@ -870,9 +961,30 @@ class CastDevice(QObject):
     ):
         if request_serial != self._cast_request_serial:
             return
-        codec, duration = details
+        codec = details["codec"]
+        duration = details["duration"]
         self._local_duration = duration
         self._duration = duration
+        self._audio_tracks = details["audio_tracks"]
+        self._subtitle_tracks = details["subtitle_tracks"]
+        self._active_audio_track = next(
+            (
+                track["id"] for track in self._audio_tracks
+                if track.get("default")
+            ),
+            self._audio_tracks[0]["id"] if self._audio_tracks else -1,
+        )
+        self._active_subtitle_track = -1
+        self._needs_track_relay = bool(
+            codec
+            and (
+                len(self._audio_tracks) > 1
+                or any(
+                    track.get("supported", False)
+                    for track in self._subtitle_tracks
+                )
+            )
+        )
         self.changed.emit()
         self.positionChanged.emit()
         self._cast_with_codec(
@@ -889,6 +1001,16 @@ class CastDevice(QObject):
             request_serial, source, False, options, title, seek_to, None
         )
 
+    def _selected_subtitle_language(self):
+        return next(
+            (
+                track.get("language") or "und"
+                for track in self._subtitle_tracks
+                if track.get("id") == self._active_subtitle_track
+            ),
+            "und",
+        )
+
     def _cast_with_codec(
         self, request_serial, source, remote, options, title, seek_to, codec
     ):
@@ -898,9 +1020,12 @@ class CastDevice(QObject):
             "transcode", self._settings["transcode_enabled"]
         )
         use_relay = bool(
-            transcode_enabled
-            and codec
-            and codec in self._settings["transcode_codecs"]
+            (
+                transcode_enabled
+                and codec
+                and codec in self._settings["transcode_codecs"]
+            )
+            or self._needs_track_relay
         )
         verbose = options.get("verbose", self._settings["relay_verbose"])
         if use_relay:
@@ -908,6 +1033,9 @@ class CastDevice(QObject):
                 arguments = relay_arguments(
                     source, self._ip, self._settings, title=title,
                     seek_to=seek_to, verbose=verbose,
+                    audio_track=max(0, self._active_audio_track),
+                    subtitle_track=self._active_subtitle_track,
+                    subtitle_language=self._selected_subtitle_language(),
                 )
             except RuntimeError as error:
                 self._starting = False
@@ -924,10 +1052,12 @@ class CastDevice(QObject):
             if options.get("random"):
                 arguments.append("--random-play")
 
-        if use_relay:
+        if not remote:
             self._relay_source = source
             self._relay_options = dict(options)
             self._relay_title = title
+        self._track_control = use_relay and self._needs_track_relay
+        if use_relay:
             self._relay_mode = arguments[arguments.index("--mode") + 1]
             self._restart_on_seek = self._relay_mode == "progressive"
         self._pending_seek = seek_to if seek_to > 0 and not use_relay else None
@@ -1087,6 +1217,9 @@ def _normalise_tracks(tracks):
                 or track.get("language")
                 or f"Track {track_id}",
                 "language": track.get("language") or "",
+                "codec": track.get("codec") or "",
+                "default": False,
+                "supported": True,
             }
         )
     return result
