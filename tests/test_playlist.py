@@ -59,6 +59,15 @@ class MediaCommandTests(unittest.TestCase):
         self.assertEqual(command[command.index("-c:a") + 1], "copy")
         self.assertEqual(command[command.index("-g") + 1], "60")
 
+    def test_start_at_places_input_seek_before_input(self):
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), self.info, mode="progressive",
+            segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20, start_at=5,
+        )
+        self.assertEqual(command[command.index("-ss") + 1], "5")
+        self.assertLess(command.index("-ss"), command.index("-i"))
+
 
 if __name__ == "__main__":
     unittest.main()

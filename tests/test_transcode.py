@@ -82,6 +82,56 @@ class TranscodeTests(unittest.TestCase):
         self.assertEqual(arguments[arguments.index("--mode") + 1], "vod")
         self.assertEqual(arguments[arguments.index("--seek-to") + 1], "10")
 
+    @mock.patch("cattqt.transcode.subprocess.run")
+    def test_probe_returns_codec_and_format_duration(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0,
+            stdout='{"streams": [{"codec_name": "h264"}], '
+                   '"format": {"duration": "42.5"}}',
+            stderr="",
+        )
+        self.assertEqual(
+            transcode.probe_video_codec_and_duration("/video.mkv"),
+            ("h264", 42.5),
+        )
+
+    @mock.patch("cattqt.transcode.subprocess.run")
+    def test_probe_audio_only_without_duration_is_none_zero(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0,
+            stdout='{"streams": [], "format": {"duration": "N/A"}}',
+            stderr="",
+        )
+        self.assertEqual(
+            transcode.probe_video_codec_and_duration("/audio.mp3"),
+            (None, 0.0),
+        )
+
+    def test_start_at_preserves_progressive_mode_without_seek_to(self):
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7", relay_settings(), start_at=12
+        )
+        self.assertEqual(arguments[arguments.index("--mode") + 1], "progressive")
+        self.assertEqual(arguments[arguments.index("--start-at") + 1], "12")
+        self.assertNotIn("--seek-to", arguments)
+
+    def test_start_at_requires_progressive_mode(self):
+        settings = relay_settings(transcode_mode="vod")
+        with self.assertRaises(RuntimeError):
+            transcode.relay_arguments(
+                "/video.mkv", "192.0.2.7", settings, start_at=12
+            )
+
+    def test_non_finite_seek_positions_are_rejected(self):
+        with self.assertRaises(RuntimeError):
+            transcode.relay_arguments(
+                "/video.mkv", "192.0.2.7", relay_settings(), start_at=float("nan")
+            )
+        with self.assertRaises(RuntimeError):
+            transcode.relay_arguments(
+                "/video.mkv", "192.0.2.7", relay_settings(), seek_to=float("inf")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

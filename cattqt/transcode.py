@@ -1,15 +1,17 @@
 """Argument construction for catt-qt's integrated media relay."""
 
 import json
+import math
 import subprocess
 import sys
 
 
-def probe_video_codec(source):
+def probe_video_codec_and_duration(source):
     result = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=codec_name", "-of", "json", source,
+            "-show_entries", "stream=codec_name:format=duration",
+            "-of", "json", source,
         ],
         capture_output=True,
         text=True,
@@ -18,10 +20,20 @@ def probe_video_codec(source):
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "ffprobe failed")
     try:
-        streams = json.loads(result.stdout)["streams"]
-        return streams[0]["codec_name"] if streams else None
-    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        data = json.loads(result.stdout)
+        streams = data["streams"]
+        codec = streams[0]["codec_name"] if streams else None
+        value = data.get("format", {}).get("duration")
+        duration = float(value) if value and value != "N/A" else 0.0
+        if not math.isfinite(duration) or duration < 0:
+            duration = 0.0
+        return codec, duration
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise RuntimeError("ffprobe returned invalid stream information") from error
+
+
+def probe_video_codec(source):
+    return probe_video_codec_and_duration(source)[0]
 
 
 def _relay_command(settings, verbose):
@@ -51,12 +63,14 @@ def _extra_args(settings):
 
 
 def relay_arguments(
-    source, device, settings, *, title="", seek_to=0, verbose=False
+    source, device, settings, *, title="", seek_to=0, start_at=0, verbose=False
 ):
     try:
         mode = settings["transcode_mode"]
         encoder = settings["transcode_encoder"]
         segment_duration = float(settings["transcode_segment_duration"])
+        seek_to = float(seek_to)
+        start_at = float(start_at)
         extra_args = _extra_args(settings)
     except KeyError as error:
         raise RuntimeError(f"Missing transcode setting: {error.args[0]}") from error
@@ -68,6 +82,14 @@ def relay_arguments(
         raise RuntimeError("transcode_encoder is invalid")
     if segment_duration <= 0:
         raise RuntimeError("transcode_segment_duration must be greater than zero")
+    if not math.isfinite(seek_to) or not math.isfinite(start_at):
+        raise RuntimeError("Seek positions must be finite")
+    if seek_to < 0 or start_at < 0:
+        raise RuntimeError("Seek positions must not be negative")
+    if seek_to and start_at:
+        raise RuntimeError("seek_to and start_at are mutually exclusive")
+    if start_at and mode != "progressive":
+        raise RuntimeError("start_at requires progressive mode")
     # A restored position needs a finite duration; honor it without asking
     # the user to change the progressive default first.
     if seek_to > 0 and mode == "progressive":
@@ -85,7 +107,9 @@ def relay_arguments(
     if title:
         arguments += ["--title", title]
     if seek_to > 0:
-        arguments += ["--seek-to", str(seek_to)]
+        arguments += ["--seek-to", f"{seek_to:g}"]
+    if start_at > 0:
+        arguments += ["--start-at", f"{start_at:g}"]
     return arguments
 
 

@@ -56,9 +56,9 @@ Press the transport **Stop** button to stop both Chromecast playback and the rel
 
 ## File playback modes
 
-The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. It behaves like a live stream and cannot seek.
+The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. The GUI probes and displays the local file's full duration. Dragging the seek bar briefly restarts the relay at the requested timestamp with FFmpeg input seeking; forward and backward seeks both work, and the displayed position remains on the original file's timeline.
 
-For fully seekable file playback, edit `~/.config/catt-qt/settings.json`:
+For normal Chromecast seeking without a relay restart, select `vod` in `~/.config/catt-qt/settings.json`:
 
 ```json
 {
@@ -78,6 +78,8 @@ For fully seekable file playback, edit `~/.config/catt-qt/settings.json`:
 
 `vod` waits for the complete transcode before playback. A restored or explicitly requested start position automatically selects VOD for that HEVC cast and shows **Preparing seekable transcode…** while it waits.
 
+PipeWire capture is a true live stream: its duration label shows **LIVE**, and its seek control is disabled because there is no fixed total duration.
+
 ## Compatibility notes
 
 - First/second-generation Chromecasts support H.264 High up to level 4.1, typically 1080p30. The relay does not automatically downscale or cap frame rate.
@@ -96,4 +98,4 @@ python3 -m unittest discover -s tests -t . -v
 makepkg -f
 ```
 
-The suite covers route selection, silent argument construction, playlist pacing, codec selection, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, `FINISHED`, live capture, and absence of orphan processes after Stop.
+The suite covers route selection, silent argument construction, playlist pacing, codec/duration probing, seek offsets and stale-status handling, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, forward/backward seeking, `FINISHED`, live capture, and absence of orphan processes after Stop.

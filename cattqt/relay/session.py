@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import math
 import os
 from pathlib import Path
 import signal
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 import pychromecast
 
@@ -97,7 +99,12 @@ class CastSession:
         self.server_thread.start()
         advertise_ip = self.args.advertise_ip or local_address_for(self.args.device)
         port = self.server.server_address[1]
-        self.url = f"http://{advertise_ip}:{port}/stream.m3u8"
+        # A unique content ID lets the GUI discard late status from a relay
+        # that was terminated for a seek, even if the ephemeral port is reused.
+        self.url = (
+            f"http://{advertise_ip}:{port}/stream.m3u8"
+            f"?session={uuid.uuid4().hex}"
+        )
         LOGGER.info("Serving %s", self.url)
 
     def start_child(self, command: list[str]) -> None:
@@ -243,7 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     file_parser.add_argument("source", type=Path)
     file_parser.add_argument(
         "--mode", choices=("progressive", "vod"), default="progressive",
-        help="progressive starts promptly without seeking; vod waits and allows seeking",
+        help="progressive starts promptly; vod waits for a finite seekable playlist",
     )
     file_parser.add_argument(
         "--encoder", choices=("auto", "vaapi", "libx264", "copy"), default="auto"
@@ -255,6 +262,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="VAAPI QP or libx264 CRF (lower is better; default: 20)",
     )
     file_parser.add_argument("--seek-to", type=float, default=0, help="VOD mode only")
+    file_parser.add_argument(
+        "--start-at", type=float, default=0,
+        help="progressive input offset used when the GUI restarts for a seek",
+    )
 
     live_parser = subparsers.add_parser(
         "live", help="Run gpu-screen-recorder with direct H.264/AAC HLS output"
@@ -284,8 +295,16 @@ def run_file(args, session: CastSession) -> int:
     source = args.source.expanduser().resolve()
     if not source.is_file():
         raise RuntimeError(f"{source} does not exist")
+    if not math.isfinite(args.seek_to) or not math.isfinite(args.start_at):
+        raise RuntimeError("Seek positions must be finite")
+    if args.seek_to < 0 or args.start_at < 0:
+        raise RuntimeError("Seek positions must not be negative")
     if args.seek_to and args.mode != "vod":
         raise RuntimeError("--seek-to requires --mode vod")
+    if args.start_at and args.mode != "progressive":
+        raise RuntimeError("--start-at requires --mode progressive")
+    if args.seek_to and args.start_at:
+        raise RuntimeError("--seek-to and --start-at are mutually exclusive")
     info = probe_media(source)
     encoder = select_encoder(args.encoder, info.video_codec, args.vaapi_device)
     LOGGER.info(
@@ -298,6 +317,7 @@ def run_file(args, session: CastSession) -> int:
         source, directory, info, mode=args.mode,
         segment_duration=args.segment_duration, encoder=encoder,
         vaapi_device=args.vaapi_device, quality=args.quality,
+        start_at=args.start_at,
     )
     session.args.title = args.title or source.stem
     session.start_child(command)

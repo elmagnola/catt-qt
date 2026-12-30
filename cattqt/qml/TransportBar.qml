@@ -121,6 +121,7 @@ ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
 
         QQC.Label {
+            objectName: "positionLabel"
             text: bar.ready ? bar.device.positionText : "0:00"
             font.features: ({ "tnum": 1 })
             horizontalAlignment: Text.AlignRight
@@ -131,31 +132,57 @@ ColumnLayout {
 
         AccentSlider {
             id: seekSlider
+            objectName: "seekSlider"
             Layout.fillWidth: true
             enabled: bar.seekable
             from: 0
             to: Math.max(1, bar.ready ? bar.device.duration : 1)
-            onPressedChanged: {
+            Accessible.name: "Playback position"
+
+            property bool movePending: false
+
+            onMoved: {
+                movePending = true;
                 if (!pressed) {
-                    cast.seekTo(value);
+                    seekTimer.restart();
                 }
+            }
+            onPressedChanged: {
+                if (pressed) {
+                    seekTimer.stop();
+                } else if (movePending) {
+                    seekTimer.restart();
+                }
+            }
+
+            Timer {
+                id: seekTimer
+                interval: 160
+                onTriggered: {
+                    var requestedValue = seekSlider.value;
+                    cast.seekTo(requestedValue);
+                    seekSlider.movePending = false;
+                }
+            }
+
+            Binding {
+                target: seekSlider
+                property: "value"
+                value: bar.ready && !bar.device.live ? bar.device.position : 0
+                when: !seekSlider.pressed && !seekSlider.movePending
+                restoreMode: Binding.RestoreBindingOrValue
             }
         }
 
         QQC.Label {
-            text: bar.ready ? bar.device.durationText : "0:00"
+            objectName: "durationLabel"
+            text: bar.ready
+                  ? (bar.device.live ? "LIVE" : bar.device.durationText)
+                  : "0:00"
             font.features: ({ "tnum": 1 })
             color: Ember.textDim
             font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
             Layout.minimumWidth: Kirigami.Units.gridUnit * 3
-        }
-
-        Binding {
-            target: seekSlider
-            property: "value"
-            value: bar.ready ? bar.device.position : 0
-            when: !seekSlider.pressed
-            restoreMode: Binding.RestoreBindingOrValue
         }
     }
 }

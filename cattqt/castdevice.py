@@ -10,13 +10,19 @@ import requests
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot, Qt
 
 from .tasks import run_async
-from .transcode import portal_arguments, probe_video_codec, relay_arguments
+from .transcode import (
+    portal_arguments,
+    probe_video_codec_and_duration,
+    relay_arguments,
+)
 
 IDLE_PLAYER_STATES = ("IDLE", "UNKNOWN")
 FINISHED_IDLE_REASONS = ("FINISHED", "ERROR", "CANCELLED", "INTERRUPTED")
 VOLUME_ECHO_SECONDS = 1.0
 VOLUME_SETTLE_MS = 300
 SYNC_INTERVAL_MS = 5000
+SEEK_STATUS_GRACE_SECONDS = 4.0
+RELAY_SEEK_GRACE_SECONDS = 15.0
 
 
 class _MediaListener:
@@ -100,8 +106,21 @@ class CastDevice(QObject):
         self._playing = False
         self._paused = False
         self._live = False
+        self._finite_source = False
         self._position = 0.0
         self._duration = 0.0
+        self._local_duration = 0.0
+        self._last_tick = 0.0
+        self._seek_target = None
+        self._seek_target_until = 0.0
+        self._relay_source = None
+        self._relay_options = {}
+        self._relay_title = ""
+        self._relay_mode = None
+        self._relay_offset = 0.0
+        self._restart_on_seek = False
+        self._awaiting_relay_content = False
+        self._stale_relay_content_id = None
         self._volume = round(cast.status.volume_level * 100)
         self._muted = bool(cast.status.volume_muted)
         self._app_name = cast.status.display_name or ""
@@ -137,6 +156,7 @@ class CastDevice(QObject):
         self._ticker = QTimer(self)
         self._ticker.setInterval(1000)
         self._ticker.timeout.connect(self._tick)
+        self._last_tick = time.monotonic()
 
         self._process_timer = QTimer(self)
         self._process_timer.setInterval(500)
@@ -236,6 +256,7 @@ class CastDevice(QObject):
                 text=True,
             )
         except OSError as error:
+            self._clear_failed_relay_seek()
             self._starting = False
             self._set_message(f"Could not run {self._process_name}: {error}")
             return
@@ -245,6 +266,20 @@ class CastDevice(QObject):
             daemon=True,
         ).start()
         self._process_timer.start()
+
+    def _clear_failed_relay_seek(self):
+        if not self._awaiting_relay_content:
+            return
+        self._awaiting_relay_content = False
+        self._stale_relay_content_id = None
+        self._seek_target = None
+        self._restart_on_seek = False
+        self._relay_offset = 0.0
+        self._playing = False
+        self._paused = False
+        self._starting = False
+        self._ticker.stop()
+        self.changed.emit()
 
     def kill_process(self):
         self._cast_request_serial += 1
@@ -276,6 +311,7 @@ class CastDevice(QObject):
             return
         self._process = None
         self._process_timer.stop()
+        self._clear_failed_relay_seek()
         if code != 0:
             self._starting = False
             self._set_message(
@@ -371,14 +407,14 @@ class CastDevice(QObject):
 
     @Property(bool, notify=changed)
     def seekable(self):
+        if self._duration <= 0 or self._live or self.idle:
+            return False
+        if self._restart_on_seek:
+            # Progressive HLS is reported as LIVE by the receiver. Seeking is
+            # implemented by restarting its finite source at a new offset.
+            return self._process is not None and self._relay_source is not None
         status = self._cast.media_controller.status
-        return bool(
-            status
-            and status.supports_seek
-            and self._duration > 0
-            and not self._live
-            and not self.idle
-        )
+        return bool(status and status.supports_seek)
 
     @Property(bool, notify=changed)
     def hasQueue(self):
@@ -436,16 +472,42 @@ class CastDevice(QObject):
 
     # ------------------------------------------------------------------ state
 
+    def _update_position(self, status):
+        reported = _position_of(status, offset=self._relay_offset)
+        if reported is None:
+            return
+        now = time.monotonic()
+        if self._seek_target is not None:
+            # LOAD/SEEK status messages can echo the pre-seek position. Keep
+            # the optimistic value briefly unless the receiver catches up.
+            if (
+                now < self._seek_target_until
+                and abs(reported - self._seek_target) > 1.0
+            ):
+                return
+            self._seek_target = None
+        self._position = reported
+        if self._duration > 0:
+            self._position = min(self._position, self._duration)
+        self._last_tick = now
+
     def _on_media_status(self, status):
+        if self._awaiting_relay_content:
+            content_id = status.content_id
+            if not content_id or content_id == self._stale_relay_content_id:
+                return
+            self._awaiting_relay_content = False
+            self._stale_relay_content_id = None
+
         state = status.player_state
         self._playing = state == "PLAYING"
         self._paused = state == "PAUSED"
-        self._live = status.stream_type == "LIVE"
+        self._live = status.stream_type == "LIVE" and not self._finite_source
         self._title = status.title or ""
         self._artist = status.artist or ""
         self._album = status.album_name or ""
-        self._duration = _duration_of(status)
-        self._position = _position_of(status, self._position)
+        self._duration = _duration_of(status, self._local_duration)
+        self._update_position(status)
         self._subtitle_tracks = _normalise_tracks(status.subtitle_tracks)
         self._active_track_ids = list(status.current_subtitle_tracks or [])
 
@@ -456,7 +518,7 @@ class CastDevice(QObject):
         if self._pending_seek is not None and self._playing:
             position = self._pending_seek
             self._pending_seek = None
-            self._run_quietly(lambda: self._cast.media_controller.seek(position))
+            self.seekTo(position)
 
         media_key = (
             status.content_id,
@@ -470,6 +532,7 @@ class CastDevice(QObject):
 
         if self._playing and not self._live:
             if not self._ticker.isActive():
+                self._last_tick = time.monotonic()
                 self._ticker.start()
             if not self._preview_timer.isActive():
                 self._preview_timer.start()
@@ -477,7 +540,11 @@ class CastDevice(QObject):
             self._ticker.stop()
             self._preview_timer.stop()
 
-        if state in IDLE_PLAYER_STATES and status.idle_reason in FINISHED_IDLE_REASONS:
+        if (
+            not self._starting
+            and state in IDLE_PLAYER_STATES
+            and status.idle_reason in FINISHED_IDLE_REASONS
+        ):
             if self._finish_handled_key != media_key:
                 self._finish_handled_key = media_key
                 self._on_playback_finished()
@@ -511,7 +578,10 @@ class CastDevice(QObject):
     def _tick(self):
         if not self._playing or self._live:
             return
-        self._position += 1.0
+        now = time.monotonic()
+        elapsed = max(0.0, now - self._last_tick)
+        self._last_tick = now
+        self._position += elapsed
         if self._duration and self._position >= self._duration:
             self._position = self._duration
             self._ticker.stop()
@@ -598,6 +668,10 @@ class CastDevice(QObject):
     @Slot()
     def stop(self):
         relay_owned = self._process_is_relay and self._process is not None
+        self._awaiting_relay_content = False
+        self._seek_target = None
+        self._pending_seek = None
+        self._ticker.stop()
         self.kill_process()
         self._local_directory = None
         self._local_filename = None
@@ -608,12 +682,59 @@ class CastDevice(QObject):
 
     @Slot(float)
     def seekTo(self, seconds):
+        if self._live or (self._restart_on_seek and self._duration <= 0):
+            return
         seconds = max(0.0, float(seconds))
-        if self._duration:
-            seconds = min(seconds, self._duration)
+        restart = bool(
+            self._duration > 0
+            and self._restart_on_seek
+            and self._process is not None
+            and self._relay_source is not None
+        )
+        if restart:
+            # An input seek exactly at EOF produces no first HLS segment.
+            seconds = min(seconds, max(0.0, self._duration - 0.1))
         self._position = seconds
+        self._last_tick = time.monotonic()
         self.positionChanged.emit()
+        if restart:
+            self._restart_progressive_relay(seconds)
+            return
+        self._seek_target = seconds
+        self._seek_target_until = time.monotonic() + SEEK_STATUS_GRACE_SECONDS
         self._run_quietly(lambda: self._cast.media_controller.seek(seconds))
+
+    def _restart_progressive_relay(self, seconds):
+        source = self._relay_source
+        options = dict(self._relay_options)
+        settings = dict(self._settings)
+        settings["transcode_mode"] = self._relay_mode or "progressive"
+        status = self._cast.media_controller.status
+        self._stale_relay_content_id = status.content_id if status else None
+        self._awaiting_relay_content = True
+        self.kill_process()
+        try:
+            arguments = relay_arguments(
+                source,
+                self._ip,
+                settings,
+                title=self._relay_title,
+                start_at=seconds,
+                verbose=options.get("verbose", settings["relay_verbose"]),
+            )
+        except RuntimeError as error:
+            self._awaiting_relay_content = False
+            self._set_message(str(error), timeout=8)
+            return
+        self._relay_offset = seconds
+        self._seek_target = seconds
+        self._seek_target_until = time.monotonic() + RELAY_SEEK_GRACE_SECONDS
+        self._pending_seek = None
+        self._starting = True
+        self._set_message("Seeking…", timeout=0)
+        self._start_process(arguments, relay=True)
+        self.changed.emit()
+        self.positionChanged.emit()
 
     @Slot(float)
     def seekRelative(self, delta):
@@ -703,17 +824,15 @@ class CastDevice(QObject):
             self._local_directory = os.path.dirname(source)
             self._local_filename = os.path.basename(source)
 
+        self._reset_playback_timing(finite_source=not remote, position=seek_to)
         request_serial = self._cast_request_serial
-        transcode_enabled = options.get(
-            "transcode", self._settings["transcode_enabled"]
-        )
-        if not remote and transcode_enabled:
+        if not remote:
             self._starting = True
             self._set_message("Casting…", timeout=0)
             run_async(
-                lambda: probe_video_codec(source),
-                lambda codec: self._cast_with_codec(
-                    request_serial, source, remote, options, title, seek_to, codec
+                lambda: probe_video_codec_and_duration(source),
+                lambda details: self._cast_with_probe(
+                    request_serial, source, options, title, seek_to, details
                 ),
                 lambda error: self._cast_probe_failed(
                     request_serial, source, options, title, seek_to, error
@@ -724,12 +843,48 @@ class CastDevice(QObject):
             request_serial, source, remote, options, title, seek_to, None
         )
 
+    def _reset_playback_timing(self, *, finite_source, position=0):
+        self._ticker.stop()
+        self._finite_source = finite_source
+        self._live = False
+        self._position = position
+        self._duration = 0.0
+        self._local_duration = 0.0
+        self._last_tick = time.monotonic()
+        self._seek_target = None
+        self._seek_target_until = 0.0
+        self._pending_seek = None
+        self._relay_source = None
+        self._relay_options = {}
+        self._relay_title = ""
+        self._relay_mode = None
+        self._relay_offset = 0.0
+        self._restart_on_seek = False
+        self._awaiting_relay_content = False
+        self._stale_relay_content_id = None
+        self.changed.emit()
+        self.positionChanged.emit()
+
+    def _cast_with_probe(
+        self, request_serial, source, options, title, seek_to, details
+    ):
+        if request_serial != self._cast_request_serial:
+            return
+        codec, duration = details
+        self._local_duration = duration
+        self._duration = duration
+        self.changed.emit()
+        self.positionChanged.emit()
+        self._cast_with_codec(
+            request_serial, source, False, options, title, seek_to, codec
+        )
+
     def _cast_probe_failed(
         self, request_serial, source, options, title, seek_to, error
     ):
         if request_serial != self._cast_request_serial:
             return
-        self.relayLogReceived.emit(f"Codec probe failed; using direct cast: {error}\n")
+        self.relayLogReceived.emit(f"Media probe failed; using direct cast: {error}\n")
         self._cast_with_codec(
             request_serial, source, False, options, title, seek_to, None
         )
@@ -739,7 +894,14 @@ class CastDevice(QObject):
     ):
         if request_serial != self._cast_request_serial:
             return
-        use_relay = codec in self._settings["transcode_codecs"] if codec else False
+        transcode_enabled = options.get(
+            "transcode", self._settings["transcode_enabled"]
+        )
+        use_relay = bool(
+            transcode_enabled
+            and codec
+            and codec in self._settings["transcode_codecs"]
+        )
         verbose = options.get("verbose", self._settings["relay_verbose"])
         if use_relay:
             try:
@@ -762,6 +924,12 @@ class CastDevice(QObject):
             if options.get("random"):
                 arguments.append("--random-play")
 
+        if use_relay:
+            self._relay_source = source
+            self._relay_options = dict(options)
+            self._relay_title = title
+            self._relay_mode = arguments[arguments.index("--mode") + 1]
+            self._restart_on_seek = self._relay_mode == "progressive"
         self._pending_seek = seek_to if seek_to > 0 and not use_relay else None
         self._finish_handled_key = None
         self._starting = True
@@ -770,6 +938,7 @@ class CastDevice(QObject):
             timeout=0,
         )
         self._start_process(arguments, relay=use_relay)
+        self.changed.emit()
 
     @Slot(str)
     def castSite(self, url):
@@ -782,6 +951,7 @@ class CastDevice(QObject):
         self.kill_process()
         self._local_directory = None
         self._local_filename = None
+        self._reset_playback_timing(finite_source=False)
         self._starting = True
         self._set_message("Casting web page…", timeout=0)
         self._start_process(self._catt_arguments("cast_site", url))
@@ -792,6 +962,7 @@ class CastDevice(QObject):
         self.kill_process()
         self._local_directory = None
         self._local_filename = None
+        self._reset_playback_timing(finite_source=False)
         try:
             arguments = portal_arguments(
                 self._ip,
@@ -867,8 +1038,12 @@ def _format_time(seconds):
     return f"{minutes}:{secs:02d}"
 
 
-def _duration_of(status):
-    extra = status.media_custom_data.get("extraParams")
+def _duration_of(status, local_duration=0):
+    # A finite local source remains authoritative when its growing HLS
+    # playlist reports LIVE/zero duration or only the post-seek remainder.
+    if local_duration > 0:
+        return float(local_duration)
+    extra = (status.media_custom_data or {}).get("extraParams")
     if extra:
         bundle = (extra.get("entity") or {}).get("bundle") or {}
         duration = bundle.get("duration")
@@ -877,11 +1052,13 @@ def _duration_of(status):
     return float(status.duration or 0)
 
 
-def _position_of(status, fallback):
+def _position_of(status, fallback=None, *, offset=0):
     position = status.adjusted_current_time
     if position is None:
         position = status.current_time
-    return float(position if position is not None else fallback)
+    if position is None:
+        return fallback
+    return float(offset) + float(position)
 
 
 def _pick_artwork(images, target_width=640):

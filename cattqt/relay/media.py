@@ -60,6 +60,7 @@ def build_ffmpeg_command(
     encoder: str,
     vaapi_device: str,
     quality: int,
+    start_at: float = 0,
 ) -> list[str]:
     playlist = output_directory / "stream.m3u8"
     command = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
@@ -68,6 +69,10 @@ def build_ffmpeg_command(
             "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi",
             "-vaapi_device", vaapi_device,
         ]
+    if start_at > 0:
+        # Input seeking is accurate while transcoding and makes the new HLS
+        # timeline start at zero; the GUI adds start_at back for display.
+        command += ["-ss", str(start_at)]
     command += ["-i", str(source), "-map", "0:v:0", "-map", "0:a:0?"]
 
     gop_size = max(1, round(info.frames_per_second * segment_duration))
