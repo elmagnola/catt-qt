@@ -121,4 +121,4 @@ makepkg -f
 
 The suite covers route selection, silent argument construction, playlist pacing, codec/duration/track probing, audio mapping, WebVTT extraction, seek offsets and stale-status handling, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, forward/backward seeking, audio/subtitle changes, `FINISHED`, live capture, and absence of orphan processes after Stop.
 
-![Screenshot](img/demo.png)
+![Screenshot](img/mistral.png)
