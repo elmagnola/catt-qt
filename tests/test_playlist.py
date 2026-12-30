@@ -25,9 +25,24 @@ segment-00002.ts
 """
 
 
+def make_playlist(count: int, *, complete: bool = False) -> str:
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        "#EXT-X-TARGETDURATION:1",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:EVENT",
+    ]
+    for index in range(count):
+        lines.extend(("#EXTINF:1.0,", f"segment-{index:05d}.ts"))
+    if complete:
+        lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
 class PacedPlaylistTests(unittest.TestCase):
     def test_playlist_starts_at_zero_and_advances_on_segment_requests(self):
-        paced = PacedPlaylist()
+        paced = PacedPlaylist(buffer_segments=1)
         first = paced.render(PLAYLIST)
         self.assertEqual(segment_uris(first), ["segment-00000.ts"])
         self.assertNotIn("#EXT-X-ENDLIST", first)
@@ -42,6 +57,42 @@ class PacedPlaylistTests(unittest.TestCase):
         final = paced.render(PLAYLIST)
         self.assertEqual(len(segment_uris(final)), 3)
         self.assertIn("#EXT-X-ENDLIST", final)
+
+    def test_lookahead_is_bounded_and_advances_with_requests(self):
+        paced = PacedPlaylist(buffer_segments=3)
+        playlist = make_playlist(8)
+        self.assertEqual(segment_uris(paced.render(playlist)), ["segment-00000.ts"])
+
+        paced.note_segment_request(playlist, "segment-00000.ts")
+        # Before playback is confirmed, retain the original one-segment
+        # lookahead so a reload cannot select a later live-edge segment.
+        self.assertEqual(
+            segment_uris(paced.render(playlist)),
+            ["segment-00000.ts", "segment-00001.ts"],
+        )
+        paced.activate_lookahead()
+        expected = [f"segment-{index:05d}.ts" for index in range(4)]
+        self.assertEqual(segment_uris(paced.render(playlist)), expected)
+        # Producing more segments must not expose the live edge without a
+        # corresponding receiver request.
+        self.assertEqual(segment_uris(paced.render(make_playlist(12))), expected)
+
+        paced.note_segment_request(playlist, "segment-00001.ts")
+        expected.append("segment-00004.ts")
+        self.assertEqual(segment_uris(paced.render(make_playlist(12))), expected)
+
+    def test_short_complete_playlist_still_reaches_endlist(self):
+        paced = PacedPlaylist(buffer_segments=4)
+        playlist = make_playlist(2, complete=True)
+        self.assertNotIn("#EXT-X-ENDLIST", paced.render(playlist))
+        paced.note_segment_request(playlist, "segment-00000.ts")
+        rendered = paced.render(playlist)
+        self.assertEqual(len(segment_uris(rendered)), 2)
+        self.assertIn("#EXT-X-ENDLIST", rendered)
+
+    def test_buffer_size_must_be_positive(self):
+        with self.assertRaises(ValueError):
+            PacedPlaylist(buffer_segments=0)
 
 
 class MediaCommandTests(unittest.TestCase):
@@ -64,6 +115,7 @@ class MediaCommandTests(unittest.TestCase):
         self.assertIn("scale_vaapi=format=nv12", command)
         self.assertEqual(command[command.index("-c:a") + 1], "copy")
         self.assertEqual(command[command.index("-g") + 1], "60")
+        self.assertEqual(command[command.index("-hls_flags") + 1], "temp_file")
 
     def test_selected_audio_stream_is_mapped(self):
         command = build_ffmpeg_command(

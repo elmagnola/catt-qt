@@ -5,6 +5,7 @@ import math
 import subprocess
 import sys
 
+from .relay.http import DEFAULT_BUFFER_SEGMENTS
 from .relay.media import TEXT_SUBTITLE_CODECS
 
 
@@ -117,6 +118,9 @@ def relay_arguments(
         mode = settings["transcode_mode"]
         encoder = settings["transcode_encoder"]
         segment_duration = float(settings["transcode_segment_duration"])
+        buffer_segments = int(settings.get(
+            "transcode_buffer_segments", DEFAULT_BUFFER_SEGMENTS
+        ))
         seek_to = float(seek_to)
         start_at = float(start_at)
         audio_track = int(audio_track)
@@ -137,6 +141,8 @@ def relay_arguments(
         raise RuntimeError("transcode_encoder is invalid")
     if segment_duration <= 0:
         raise RuntimeError("transcode_segment_duration must be greater than zero")
+    if buffer_segments < 1:
+        raise RuntimeError("transcode_buffer_segments must be at least 1")
     if not math.isfinite(seek_to) or not math.isfinite(start_at):
         raise RuntimeError("Seek positions must be finite")
     if seek_to < 0 or start_at < 0:
@@ -157,6 +163,7 @@ def relay_arguments(
         "--mode", mode,
         "--encoder", encoder,
         "--segment-duration", str(segment_duration),
+        "--buffer-segments", str(buffer_segments),
         *extra_args,
     ]
     if title:

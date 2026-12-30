@@ -28,6 +28,7 @@ DEFAULTS = {
     "transcode_mode": "progressive",
     "transcode_encoder": "auto",
     "transcode_segment_duration": 1.0,
+    "transcode_buffer_segments": 4,
     "transcode_extra_args": [],
     "relay_verbose": False,
     "relay_log_lines": 500,

@@ -52,6 +52,7 @@ class TranscodeTests(unittest.TestCase):
         self.assertIn("/media/a file.mkv", arguments)
         self.assertEqual(arguments[arguments.index("--device") + 1], "192.0.2.7")
         self.assertEqual(arguments[arguments.index("--title") + 1], "A title")
+        self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "4")
 
     def test_portal_arguments_select_pipewire_and_capture_options(self):
         arguments = transcode.portal_arguments(
@@ -71,6 +72,20 @@ class TranscodeTests(unittest.TestCase):
         self.assertEqual(
             arguments[arguments.index("--connect-timeout") + 1], "3.0"
         )
+
+    def test_relay_arguments_include_configured_buffer_size(self):
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7",
+            relay_settings(transcode_buffer_segments=7),
+        )
+        self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "7")
+
+    def test_invalid_buffer_size_is_rejected(self):
+        with self.assertRaises(RuntimeError):
+            transcode.relay_arguments(
+                "/video.mkv", "192.0.2.7",
+                relay_settings(transcode_buffer_segments=0),
+            )
 
     def test_invalid_extra_args_are_reported_cleanly(self):
         settings = relay_settings(transcode_extra_args="--quality 20")

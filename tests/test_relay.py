@@ -72,6 +72,21 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(kwargs["subtitles_lang"], "eng")
         self.assertEqual(kwargs["subtitles_mime"], "text/vtt")
 
+    def test_play_activates_progressive_lookahead_after_playback_starts(self):
+        session = bare_session()
+        session.args = SimpleNamespace(
+            title="Movie", subtitle_track=-1, subtitle_language="und"
+        )
+        session.url = "http://192.0.2.1/stream.m3u8?session=new"
+        session.subtitle_url = None
+        session.cast = mock.Mock()
+        session.cast.media_controller.status.player_state = "PLAYING"
+        session.server = mock.Mock()
+
+        session.play(live=True)
+
+        session.server.paced_playlist.activate_lookahead.assert_called_once_with()
+
     def test_play_with_burn_in_passes_no_subtitle_url(self):
         """When bitmap subtitles are burned into the video, no WebVTT
         URL should be sent to the Chromecast."""

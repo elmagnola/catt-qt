@@ -64,7 +64,9 @@ Press the transport **Stop** button to stop both Chromecast playback and the rel
 
 ## File playback modes
 
-The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. The GUI probes and displays the local file's full duration. Dragging the seek bar briefly restarts the relay at the requested timestamp with FFmpeg input seeking; forward and backward seeks both work, and the displayed position remains on the original file's timeline.
+The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. Once the Chromecast reports playback, the relay keeps up to four completed segments ahead of the receiver's requests by default, giving short transcode or Wi‑Fi hiccups a small cushion without exposing the live edge during startup. FFmpeg publishes complete segments and playlists atomically, and the relay reuses HTTP/1.1 connections to reduce connection setup overhead.
+
+The GUI probes and displays the local file's full duration. Dragging the seek bar briefly restarts the relay at the requested timestamp with FFmpeg input seeking; forward and backward seeks both work, and the displayed position remains on the original file's timeline.
 
 For normal Chromecast seeking without a relay restart, select `vod` in `~/.config/catt-qt/settings.json`:
 
@@ -74,6 +76,7 @@ For normal Chromecast seeking without a relay restart, select `vod` in `~/.confi
   "transcode_mode": "vod",
   "transcode_encoder": "auto",
   "transcode_segment_duration": 1.0,
+  "transcode_buffer_segments": 4,
   "relay_verbose": false,
   "live_fps": 30,
   "live_audio_source": "default_output",
@@ -85,6 +88,8 @@ For normal Chromecast seeking without a relay restart, select `vod` in `~/.confi
 ```
 
 `vod` waits for the complete transcode before playback. A restored or explicitly requested start position automatically selects VOD for that HEVC cast and shows **Preparing seekable transcode…** while it waits.
+
+To tune progressive buffering, edit `~/.config/catt-qt/settings.json` and change `transcode_buffer_segments` (minimum 1). The value is a count of segments, so its time cushion is approximately `transcode_buffer_segments × transcode_segment_duration` seconds. Increase it modestly if short loading spinners persist; larger values use more receiver buffer and can increase burst network traffic. This cannot compensate for an encoder or Wi‑Fi connection that is consistently slower than playback. Standalone relay users can pass `--buffer-segments N` to `catt-qt-relay file`.
 
 PipeWire capture is a true live stream: its duration label shows **LIVE**, and its seek control is disabled because there is no fixed total duration.
 

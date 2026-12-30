@@ -16,7 +16,12 @@ import uuid
 
 import pychromecast
 
-from .http import HLS_MIME_TYPE, RelayHTTPServer, completed_segment_count
+from .http import (
+    DEFAULT_BUFFER_SEGMENTS,
+    HLS_MIME_TYPE,
+    RelayHTTPServer,
+    completed_segment_count,
+)
 from .media import (
     TEXT_SUBTITLE_CODECS,
     build_ffmpeg_command,
@@ -91,11 +96,15 @@ class CastSession:
         self.temp_directory = tempfile.TemporaryDirectory(prefix="catt-qt-relay-")
         return Path(self.temp_directory.name)
 
-    def start_server(self, directory: Path, *, paced: bool) -> None:
+    def start_server(
+        self, directory: Path, *, paced: bool,
+        buffer_segments: int = DEFAULT_BUFFER_SEGMENTS,
+    ) -> None:
         if self.stop_event.is_set():
             raise InterruptedError
         self.server = RelayHTTPServer(
-            (self.args.bind, self.args.port), directory, paced=paced
+            (self.args.bind, self.args.port), directory, paced=paced,
+            buffer_segments=buffer_segments,
         )
         self.server_thread = threading.Thread(
             target=self.server.serve_forever,
@@ -176,6 +185,8 @@ class CastSession:
             status = self.cast.media_controller.status
             if status.player_state in {"PLAYING", "PAUSED"}:
                 self.playback_started = True
+                if self.server and self.server.paced_playlist:
+                    self.server.paced_playlist.activate_lookahead()
                 LOGGER.info("Chromecast playback started")
                 return
             if status.player_state == "IDLE" and status.idle_reason == "ERROR":
@@ -248,6 +259,13 @@ def positive_float(value: str) -> float:
     return parsed
 
 
+def positive_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="catt-qt-relay",
@@ -268,6 +286,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     file_parser.add_argument("--vaapi-device", default="/dev/dri/renderD128")
     file_parser.add_argument("--segment-duration", type=positive_float, default=2.0)
+    file_parser.add_argument(
+        "--buffer-segments", type=positive_int, default=DEFAULT_BUFFER_SEGMENTS,
+        help="completed segments to keep ahead of playback (default: 4)",
+    )
     file_parser.add_argument(
         "--quality", type=int, default=20,
         help="VAAPI QP or libx264 CRF (lower is better; default: 20)",
@@ -340,7 +362,12 @@ def run_file(args, session: CastSession) -> int:
         " (subtitle burn-in)" if burn_subtitle_index >= 0 else "",
     )
     directory = session.make_temp_directory()
-    session.start_server(directory, paced=args.mode == "progressive")
+    session.start_server(
+        directory, paced=args.mode == "progressive",
+        buffer_segments=getattr(
+            args, "buffer_segments", DEFAULT_BUFFER_SEGMENTS
+        ),
+    )
     # subtitle_url defaults to a WebVTT endpoint; clear it when there is no
     # WebVTT to serve (no subtitle selected, or bitmap burn-in where the
     # subtitles are already composited into the video frames).

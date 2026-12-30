@@ -170,6 +170,9 @@ def build_ffmpeg_command(
         "-hls_time", str(segment_duration),
         "-hls_list_size", "0",
         "-hls_playlist_type", "event" if mode == "progressive" else "vod",
+        # Publish complete files only; readers must never observe a partially
+        # written playlist or MPEG-TS segment while FFmpeg is producing it.
+        "-hls_flags", "temp_file",
         "-hls_segment_type", "mpegts",
         "-hls_segment_filename", str(output_directory / "segment-%05d.ts"),
         str(playlist),
