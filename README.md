@@ -55,8 +55,6 @@ Audio is mapped directly from the selected MKV stream and copied when it is AAC,
 
 ## Options and relay log
 
-Open **Options** beside the route selector:
-
 - **Transcode HEVC files automatically (silent)** is enabled by default and persisted.
 - **Capture verbose relay output** enables diagnostic logging and is also persisted.
 - **View relay output** opens the log viewer. It is additionally available under **hamburger menu → Relay output**.
@@ -76,7 +74,14 @@ Press the transport **Stop** button to stop both Chromecast playback and the rel
 
 The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. Once the Chromecast reports playback, the relay keeps up to four completed segments ahead of the receiver's requests by default, giving short transcode or Wi‑Fi hiccups a small cushion without exposing the live edge during startup. FFmpeg publishes complete segments and playlists atomically, and the relay reuses HTTP/1.1 connections to reduce connection setup overhead.
 
-The GUI probes and displays the local file's full duration. Dragging the seek bar briefly restarts the relay at the requested timestamp with FFmpeg input seeking; forward and backward seeks both work, and the displayed position remains on the original file's timeline.
+## Compatibility notes
+
+- First/second-generation Chromecasts support H.264 High up to level 4.1, typically 1080p30. The relay does not automatically downscale or cap frame rate.
+- HLS live capture has several seconds of latency; it is not WebRTC-low-latency streaming.
+- Relay file casts use the first video stream and the selected audio stream. HDR tone mapping is not preserved. Bitmap subtitle burn-in uses software libx264 encoding (VAAPI overlay is not used for subtitle compositing).
+- The temporary HTTP server is intended for a trusted LAN. Router client isolation or firewall rules can prevent the Chromecast from reaching the PC.
+
+For advanced standalone use, the same integrated engine is available as `catt-qt-relay --help`.
 
 For normal Chromecast seeking without a relay restart, select `vod` in `~/.config/catt-qt/settings.json`:
 
@@ -100,27 +105,5 @@ For normal Chromecast seeking without a relay restart, select `vod` in `~/.confi
 `vod` waits for the complete transcode before playback. A restored or explicitly requested start position automatically selects VOD for that HEVC cast and shows **Preparing seekable transcode…** while it waits.
 
 To tune progressive buffering, edit `~/.config/catt-qt/settings.json` and change `transcode_buffer_segments` (minimum 1). The value is a count of segments, so its time cushion is approximately `transcode_buffer_segments × transcode_segment_duration` seconds. Increase it modestly if short loading spinners persist; larger values use more receiver buffer and can increase burst network traffic. This cannot compensate for an encoder or Wi‑Fi connection that is consistently slower than playback. Standalone relay users can pass `--buffer-segments N` to `catt-qt-relay file`.
-
-PipeWire capture is a true live stream: its duration label shows **LIVE**, and its seek control is disabled because there is no fixed total duration.
-
-## Compatibility notes
-
-- First/second-generation Chromecasts support H.264 High up to level 4.1, typically 1080p30. The relay does not automatically downscale or cap frame rate.
-- HLS live capture has several seconds of latency; it is not WebRTC-low-latency streaming.
-- Relay file casts use the first video stream and the selected audio stream. HDR tone mapping is not preserved. Bitmap subtitle burn-in uses software libx264 encoding (VAAPI overlay is not used for subtitle compositing).
-- The temporary HTTP server is intended for a trusted LAN. Router client isolation or firewall rules can prevent the Chromecast from reaching the PC.
-
-For advanced standalone use, the same integrated engine is available as `catt-qt-relay --help`.
-
-## Build and test
-
-Run these commands from the repository root:
-
-```sh
-python3 -m unittest discover -s tests -t . -v
-makepkg -f
-```
-
-The suite covers route selection, silent argument construction, playlist pacing, codec/duration/track probing, audio mapping, WebVTT extraction, seek offsets and stale-status handling, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, forward/backward seeking, audio/subtitle changes, `FINISHED`, live capture, and absence of orphan processes after Stop.
 
 ![Screenshot](img/mistral.png)
