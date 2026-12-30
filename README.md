@@ -10,7 +10,11 @@ I refused to let my Gen 1 chromecast become useless; I'm cheap, and I also abhor
 
 Transcoding is done on the fly to make usability as seamless and true-to-original as possible.
 
-Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt), with an integrated transcoding relay and PipeWire capture route. 
+Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt) and [
+View skorokithakis's full-sized avatar
+thought_balloon
+Better thus than not at all.
+Stavros Korokithakis's](https://github.com/skorokithakis/catt). 
 
 ## Build and install on Arch Linux
 
