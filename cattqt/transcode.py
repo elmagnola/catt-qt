@@ -22,13 +22,18 @@ def _probe_tracks(streams, codec_type):
         details = [value for value in (language if title else "", codec) if value]
         if details:
             name += " (" + ", ".join(details) + ")"
+        is_text_subtitle = codec_type == "subtitle" and codec in TEXT_SUBTITLE_CODECS
         tracks.append({
             "id": index,
             "name": name,
             "language": language,
             "codec": codec,
             "default": bool((stream.get("disposition") or {}).get("default")),
-            "supported": codec_type != "subtitle" or codec in TEXT_SUBTITLE_CODECS,
+            # All subtitle codecs are now selectable: text tracks are
+            # extracted to WebVTT, bitmap tracks (PGS/DVD) are burned into
+            # the video frames during transcoding.
+            "supported": True,
+            "burn_in": codec_type == "subtitle" and not is_text_subtitle,
         })
     return tracks
 

@@ -148,13 +148,13 @@ class TrackSelectionTests(unittest.TestCase):
             33.0, message="Changing audio…"
         )
 
-    def test_embedded_subtitle_restarts_but_bitmap_track_is_rejected(self):
+    def test_embedded_subtitle_restarts_and_bitmap_track_is_accepted(self):
         device = mock.Mock()
         device._track_control = True
         device._active_subtitle_track = -1
         device._subtitle_tracks = [
-            {"id": 0, "supported": True},
-            {"id": 1, "supported": False},
+            {"id": 0, "supported": True, "burn_in": False},
+            {"id": 1, "supported": True, "burn_in": True},
         ]
         device._process = object()
         device._position = 33.0
@@ -166,10 +166,13 @@ class TrackSelectionTests(unittest.TestCase):
             33.0, message="Changing subtitles…"
         )
 
+        # Bitmap (PGS) tracks are now selectable via burn-in
         device._restart_relay_at.reset_mock()
         CastDevice.setSubtitle(device, 1)
-        self.assertEqual(device._active_subtitle_track, 0)
-        device._restart_relay_at.assert_not_called()
+        self.assertEqual(device._active_subtitle_track, 1)
+        device._restart_relay_at.assert_called_once_with(
+            33.0, message="Changing subtitles…"
+        )
 
     def test_empty_chromecast_status_does_not_wipe_probed_subtitle_tracks(self):
         """Direct catt casts report empty subtitle lists; don't let that
@@ -276,7 +279,7 @@ class TrackSelectionTests(unittest.TestCase):
 
     def test_probe_with_any_subtitle_tracks_requires_relay(self):
         """Even bitmap-only subtitle tracks should trigger the relay so
-        they remain visible (as unavailable) instead of being wiped."""
+        they can be burned into the video during transcoding."""
         device = mock.Mock()
         device._cast_request_serial = 1
         details = {
@@ -284,7 +287,7 @@ class TrackSelectionTests(unittest.TestCase):
             "duration": 100.0,
             "audio_tracks": [{"id": 0, "default": True}],
             "subtitle_tracks": [
-                {"id": 0, "supported": False, "codec": "hdmv_pgs_subtitle"},
+                {"id": 0, "supported": True, "burn_in": True, "codec": "hdmv_pgs_subtitle"},
             ],
         }
 
@@ -386,6 +389,102 @@ class PlaybackTimingTests(unittest.TestCase):
         CastDevice._update_position(device, status)
         self.assertEqual(device._position, 5.0)
         self.assertIsNone(device._seek_target)
+
+    def test_error_idle_reason_does_not_auto_advance(self):
+        """When the Chromecast fails to play a stream (ERROR), don't skip
+        to the next file — surface the error instead."""
+        device = mock.Mock()
+        device._starting = False
+        device._awaiting_relay_content = False
+        device._track_control = True
+        device._finite_source = True
+        device._live = False
+        device._local_duration = 100.0
+        device._duration = 100.0
+        device._position = 0.0
+        device._relay_offset = 0.0
+        device._seek_target = None
+        device._pending_seek = None
+        device._media_key = None
+        device._finish_handled_key = None
+        device._playing = False
+        device._paused = False
+        device._title = "Broken File"
+        device._artist = ""
+        device._album = ""
+        device._subtitle_tracks = []
+        device._active_subtitle_track = -1
+
+        status = SimpleNamespace(
+            player_state="IDLE",
+            stream_type="BUFFERED",
+            title="Broken File",
+            artist=None,
+            album_name=None,
+            media_custom_data={},
+            duration=100.0,
+            adjusted_current_time=0.0,
+            current_time=0.0,
+            content_id="broken",
+            images=[],
+            idle_reason="ERROR",
+            subtitle_tracks=[],
+            current_subtitle_tracks=[],
+        )
+
+        CastDevice._on_media_status(device, status)
+
+        device._on_playback_finished.assert_not_called()
+        device._set_message.assert_called()
+        message = device._set_message.call_args.args[0]
+        self.assertIn("could not play", message)
+
+    def test_finished_idle_reason_still_auto_advances(self):
+        """Natural completion (FINISHED) must still advance the playlist."""
+        device = mock.Mock()
+        device._starting = False
+        device._awaiting_relay_content = False
+        device._track_control = True
+        device._finite_source = True
+        device._live = False
+        device._local_duration = 100.0
+        device._duration = 100.0
+        device._position = 100.0
+        device._relay_offset = 0.0
+        device._seek_target = None
+        device._pending_seek = None
+        device._media_key = None
+        device._finish_handled_key = None
+        device._playing = False
+        device._paused = False
+        device._title = "Done File"
+        device._artist = ""
+        device._album = ""
+        device._subtitle_tracks = []
+        device._active_subtitle_track = -1
+        device._local_directory = "/media"
+        device._local_filename = "done.mkv"
+
+        status = SimpleNamespace(
+            player_state="IDLE",
+            stream_type="BUFFERED",
+            title="Done File",
+            artist=None,
+            album_name=None,
+            media_custom_data={},
+            duration=100.0,
+            adjusted_current_time=100.0,
+            current_time=100.0,
+            content_id="done",
+            images=[],
+            idle_reason="FINISHED",
+            subtitle_tracks=[],
+            current_subtitle_tracks=[],
+        )
+
+        CastDevice._on_media_status(device, status)
+
+        device._on_playback_finished.assert_called_once()
 
 
 if __name__ == "__main__":

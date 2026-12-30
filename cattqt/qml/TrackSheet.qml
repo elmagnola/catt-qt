@@ -55,10 +55,11 @@ Kirigami.OverlaySheet {
 
                 property int trackId: modelData.id
                 readonly property bool supported: modelData.supported !== false
+                readonly property bool burnIn: modelData.burn_in === true
 
                 Layout.fillWidth: true
                 enabled: supported
-                text: modelData.name + (supported ? "" : " — unavailable")
+                text: modelData.name + (burnIn ? " — burn-in" : (supported ? "" : " — unavailable"))
                 Component.onCompleted: checked = trackId === sheet.activeTrack
                 onClicked: sheet.selectTrack(trackId)
             }

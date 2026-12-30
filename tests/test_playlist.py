@@ -46,7 +46,9 @@ class PacedPlaylistTests(unittest.TestCase):
 
 class MediaCommandTests(unittest.TestCase):
     def setUp(self):
-        self.info = MediaInfo("hevc", "aac", 1920, 1080, 30, 10)
+        self.info = MediaInfo(
+            "hevc", "aac", 1920, 1080, 30, 10, audio_channels=2
+        )
 
     def test_auto_copies_h264_and_uses_vaapi_for_hevc(self):
         self.assertEqual(select_encoder("auto", "h264", "/missing"), "copy")
@@ -78,6 +80,87 @@ class MediaCommandTests(unittest.TestCase):
         self.assertIn("0:s:2", command)
         self.assertEqual(command[command.index("-c:s") + 1], "webvtt")
         self.assertEqual(command[-1], "/output/subtitle.vtt")
+
+    def test_burn_subtitle_forces_libx264_and_overlay_filter(self):
+        """Bitmap subtitle burn-in must re-encode with libx264 and use
+        filter_complex overlay instead of stream copy."""
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), self.info, mode="progressive",
+            segment_duration=2, encoder="copy",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+            burn_subtitle_index=0,
+        )
+        # Stream copy is overridden for video — burn-in requires re-encoding.
+        # Audio copy is fine and expected.
+        video_codec_idx = command.index("-c:v")
+        self.assertEqual(command[video_codec_idx + 1], "libx264")
+        self.assertIn("libx264", command)
+        # Filter graph overlays the subtitle stream onto video
+        filter_idx = command.index("-filter_complex")
+        filter_graph = command[filter_idx + 1]
+        self.assertIn("[0:v:0][0:s:0]", filter_graph)
+        self.assertIn("overlay", filter_graph)
+        self.assertIn("eof_action=pass", filter_graph)
+        # Video output comes from the filter, not direct stream mapping
+        self.assertIn("[v]", command)
+        self.assertNotIn("0:v:0", command[command.index("-map") + 1])
+
+    def test_burn_subtitle_overrides_vaapi_to_libx264(self):
+        """VAAPI cannot reliably overlay sparse bitmap subtitle frames."""
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), self.info, mode="progressive",
+            segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+            burn_subtitle_index=1,
+        )
+        self.assertIn("libx264", command)
+        self.assertNotIn("h264_vaapi", command)
+        self.assertNotIn("scale_vaapi", command)
+        filter_idx = command.index("-filter_complex")
+        self.assertIn("[0:s:1]", command[filter_idx + 1])
+
+    def test_no_burn_subtitle_preserves_copy_mode(self):
+        """Without burn-in, H.264 stream copy is retained."""
+        h264_info = MediaInfo(
+            "h264", "aac", 1920, 1080, 30, 10, audio_channels=2
+        )
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), h264_info, mode="progressive",
+            segment_duration=2, encoder="copy",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+        )
+        self.assertIn("copy", command)
+        self.assertNotIn("-filter_complex", command)
+
+    def test_multi_channel_aac_is_downmixed_to_stereo(self):
+        """5.1 AAC cannot be stream-copied to HLS — Chromecast fails to
+        decode it. Must re-encode to stereo."""
+        surround_info = MediaInfo(
+            "hevc", "aac", 1920, 1080, 30, 10, audio_channels=6
+        )
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), surround_info,
+            mode="progressive", segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+        )
+        audio_codec_idx = command.index("-c:a")
+        self.assertEqual(command[audio_codec_idx + 1], "aac")
+        self.assertEqual(command[command.index("-ac") + 1], "2")
+
+    def test_unknown_channel_count_aac_is_reencoded(self):
+        """When ffprobe doesn't report channels, err on the side of
+        re-encoding rather than risk copying incompatible audio."""
+        unknown_info = MediaInfo(
+            "hevc", "aac", 1920, 1080, 30, 10, audio_channels=0
+        )
+        command = build_ffmpeg_command(
+            Path("/source.mkv"), Path("/output"), unknown_info,
+            mode="progressive", segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+        )
+        audio_codec_idx = command.index("-c:a")
+        self.assertEqual(command[audio_codec_idx + 1], "aac")
+        self.assertEqual(command[command.index("-ac") + 1], "2")
 
         sought = build_subtitle_command(
             Path("/source.mkv"), Path("/output/subtitle.vtt"), 2, start_at=3

@@ -72,6 +72,23 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(kwargs["subtitles_lang"], "eng")
         self.assertEqual(kwargs["subtitles_mime"], "text/vtt")
 
+    def test_play_with_burn_in_passes_no_subtitle_url(self):
+        """When bitmap subtitles are burned into the video, no WebVTT
+        URL should be sent to the Chromecast."""
+        session = bare_session()
+        session.args = SimpleNamespace(
+            title="Movie", subtitle_track=0, subtitle_language="eng"
+        )
+        session.url = "http://192.0.2.1/stream.m3u8?session=new"
+        session.subtitle_url = None  # Cleared by run_file for burn-in
+        session.cast = mock.Mock()
+        session.cast.media_controller.status.player_state = "PLAYING"
+
+        session.play(live=False)
+
+        kwargs = session.cast.media_controller.play_media.call_args.kwargs
+        self.assertIsNone(kwargs["subtitles"])
+
 
 class ProbeTests(unittest.TestCase):
     @mock.patch("cattqt.relay.media.subprocess.run")
@@ -112,6 +129,42 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(
             info.subtitle_codecs, ("subrip", "hdmv_pgs_subtitle")
         )
+
+    @mock.patch("cattqt.relay.media.subprocess.run")
+    def test_probe_captures_audio_channel_count(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0,
+            stdout=(
+                '{"streams": ['
+                '{"codec_type": "video", "codec_name": "hevc",'
+                ' "width": 1920, "height": 1080, "r_frame_rate": "24000/1001"},'
+                '{"codec_type": "audio", "codec_name": "aac", "channels": 6}'
+                '], "format": {"duration": "10.0"}}'
+            ),
+            stderr="",
+        )
+
+        info = probe_media(Path("/video.mkv"))
+
+        self.assertEqual(info.audio_channels, 6)
+
+    @mock.patch("cattqt.relay.media.subprocess.run")
+    def test_probe_stereo_audio_channels(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            [], 0,
+            stdout=(
+                '{"streams": ['
+                '{"codec_type": "video", "codec_name": "hevc",'
+                ' "width": 1920, "height": 1080, "r_frame_rate": "24000/1001"},'
+                '{"codec_type": "audio", "codec_name": "aac", "channels": 2}'
+                '], "format": {"duration": "10.0"}}'
+            ),
+            stderr="",
+        )
+
+        info = probe_media(Path("/video.mkv"))
+
+        self.assertEqual(info.audio_channels, 2)
 
 
 if __name__ == "__main__":

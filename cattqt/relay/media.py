@@ -19,13 +19,14 @@ class MediaInfo:
     frames_per_second: float
     duration: float | None
     audio_stream_count: int = 0
+    audio_channels: int = 0
     subtitle_codecs: tuple[str, ...] = ()
 
 
 def probe_media(source: Path, audio_index: int = 0) -> MediaInfo:
     command = [
         "ffprobe", "-v", "error", "-show_entries",
-        "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration",
+        "stream=codec_type,codec_name,width,height,r_frame_rate,channels:format=duration",
         "-of", "json", str(source),
     ]
     result = subprocess.run(command, capture_output=True, text=True, timeout=20)
@@ -60,6 +61,7 @@ def probe_media(source: Path, audio_index: int = 0) -> MediaInfo:
             frames_per_second=fps,
             duration=float(duration) if duration and duration != "N/A" else None,
             audio_stream_count=len(audio_streams),
+            audio_channels=int(audio.get("channels") or 0) if audio else 0,
             subtitle_codecs=subtitle_codecs,
         )
     except (KeyError, StopIteration, TypeError, ValueError, json.JSONDecodeError) as error:
@@ -78,9 +80,16 @@ def build_ffmpeg_command(
     quality: int,
     start_at: float = 0,
     audio_index: int = 0,
+    burn_subtitle_index: int = -1,
 ) -> list[str]:
     playlist = output_directory / "stream.m3u8"
     command = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
+    # Burning bitmap subtitles (PGS/DVD) into the video requires software
+    # re-encoding; stream copy and VAAPI overlay cannot composite sparse
+    # bitmap subtitle frames reliably.
+    burning = burn_subtitle_index >= 0
+    if burning and encoder in ("copy", "vaapi"):
+        encoder = "libx264"
     if encoder == "vaapi":
         command += [
             "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi",
@@ -90,27 +99,47 @@ def build_ffmpeg_command(
         # Input seeking is accurate while transcoding and makes the new HLS
         # timeline start at zero; the GUI adds start_at back for display.
         command += ["-ss", str(start_at)]
-    command += [
-        "-i", str(source), "-map", "0:v:0", "-map", f"0:a:{audio_index}?",
-    ]
+    command += ["-i", str(source)]
 
     gop_size = max(1, round(info.frames_per_second * segment_duration))
-    if encoder == "copy":
-        command += ["-c:v", "copy"]
-    elif encoder == "vaapi":
+    if burning:
+        # Overlay the bitmap subtitle stream onto the video. eof_action=pass
+        # lets video frames through unchanged when no subtitle cue is active.
+        # repeatlast=0 prevents a stale subtitle frame from lingering after
+        # its display window ends.
         command += [
-            "-vf", "scale_vaapi=format=nv12",
-            "-c:v", "h264_vaapi", "-profile:v", "high",
-            "-qp", str(quality), "-bf", "0", "-g", str(gop_size),
-        ]
-    else:
-        command += [
+            "-filter_complex",
+            f"[0:v:0][0:s:{burn_subtitle_index}]"
+            "overlay=eof_action=pass:repeatlast=0[v]",
+            "-map", "[v]",
+            "-map", f"0:a:{audio_index}?",
             "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
             "-crf", str(quality), "-pix_fmt", "yuv420p",
             "-bf", "0", "-g", str(gop_size),
         ]
+    else:
+        command += [
+            "-map", "0:v:0", "-map", f"0:a:{audio_index}?",
+        ]
+        if encoder == "copy":
+            command += ["-c:v", "copy"]
+        elif encoder == "vaapi":
+            command += [
+                "-vf", "scale_vaapi=format=nv12",
+                "-c:v", "h264_vaapi", "-profile:v", "high",
+                "-qp", str(quality), "-bf", "0", "-g", str(gop_size),
+            ]
+        else:
+            command += [
+                "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                "-crf", str(quality), "-pix_fmt", "yuv420p",
+                "-bf", "0", "-g", str(gop_size),
+            ]
 
-    if info.audio_codec == "aac":
+    # Chromecast's HLS/MPEG-TS player cannot decode multi-channel (5.1+)
+    # AAC. Copy only confirmed stereo/mono AAC through; downmix anything
+    # wider or unknown to stereo.
+    if info.audio_codec == "aac" and 0 < info.audio_channels <= 2:
         command += ["-c:a", "copy"]
     elif info.audio_codec:
         command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]

@@ -137,7 +137,9 @@ class TranscodeTests(unittest.TestCase):
         self.assertTrue(details["audio_tracks"][1]["default"])
         self.assertIn("Director commentary", details["audio_tracks"][1]["name"])
         self.assertTrue(details["subtitle_tracks"][0]["supported"])
-        self.assertFalse(details["subtitle_tracks"][1]["supported"])
+        self.assertFalse(details["subtitle_tracks"][0]["burn_in"])
+        self.assertTrue(details["subtitle_tracks"][1]["supported"])
+        self.assertTrue(details["subtitle_tracks"][1]["burn_in"])
 
     def test_relay_arguments_include_track_selection(self):
         arguments = transcode.relay_arguments(

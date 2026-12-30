@@ -13,7 +13,10 @@ from .tasks import run_async
 from .transcode import portal_arguments, probe_source_details, relay_arguments
 
 IDLE_PLAYER_STATES = ("IDLE", "UNKNOWN")
-FINISHED_IDLE_REASONS = ("FINISHED", "ERROR", "CANCELLED", "INTERRUPTED")
+# Only natural completion advances the playlist. ERROR/CANCELLED/INTERRUPTED
+# mean the cast failed or was stopped — advancing would skip through every
+# unplayable file in the folder without surfacing the error.
+FINISHED_IDLE_REASONS = ("FINISHED",)
 VOLUME_ECHO_SECONDS = 1.0
 VOLUME_SETTLE_MS = 300
 SYNC_INTERVAL_MS = 5000
@@ -602,6 +605,18 @@ class CastDevice(QObject):
             if self._finish_handled_key != media_key:
                 self._finish_handled_key = media_key
                 self._on_playback_finished()
+        elif (
+            not self._starting
+            and state in IDLE_PLAYER_STATES
+            and status.idle_reason == "ERROR"
+            and self._finish_handled_key != media_key
+        ):
+            self._finish_handled_key = media_key
+            self._starting = False
+            self._set_message(
+                "Chromecast could not play this file — check relay output for details",
+                timeout=8,
+            )
 
         self.changed.emit()
         self.positionChanged.emit()
@@ -1250,6 +1265,7 @@ def _normalise_tracks(tracks):
                 "codec": track.get("codec") or "",
                 "default": False,
                 "supported": True,
+                "burn_in": False,
             }
         )
     return result

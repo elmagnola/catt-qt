@@ -161,14 +161,13 @@ class CastSession:
         raise InterruptedError
 
     def play(self, *, live: bool, seek_to: float = 0) -> None:
-        subtitle_track = getattr(self.args, "subtitle_track", -1)
         self.cast.media_controller.play_media(
             self.url,
             HLS_MIME_TYPE,
             title=self.args.title,
             stream_type="LIVE" if live else "BUFFERED",
             current_time=seek_to if seek_to > 0 else None,
-            subtitles=self.subtitle_url if subtitle_track >= 0 else None,
+            subtitles=self.subtitle_url,
             subtitles_lang=getattr(self.args, "subtitle_language", "und"),
             subtitles_mime="text/vtt",
         )
@@ -325,20 +324,29 @@ def run_file(args, session: CastSession) -> int:
     info = probe_media(source, audio_index=args.audio_track)
     if args.subtitle_track >= len(info.subtitle_codecs):
         raise RuntimeError(f"Subtitle track {args.subtitle_track} does not exist")
+    burn_subtitle_index = -1
     if args.subtitle_track >= 0:
         codec = info.subtitle_codecs[args.subtitle_track]
         if codec not in TEXT_SUBTITLE_CODECS:
-            raise RuntimeError(
-                f"Subtitle codec {codec} cannot be converted to WebVTT"
-            )
+            # Bitmap subtitles (PGS, DVD) cannot become WebVTT; burn them
+            # into the video frames instead.
+            burn_subtitle_index = args.subtitle_track
     encoder = select_encoder(args.encoder, info.video_codec, args.vaapi_device)
+    if burn_subtitle_index >= 0 and encoder in ("copy", "vaapi"):
+        encoder = "libx264"
     LOGGER.info(
-        "Input: %s video, %s audio; output: %s",
+        "Input: %s video, %s audio; output: %s%s",
         info.video_codec, info.audio_codec or "none", encoder,
+        " (subtitle burn-in)" if burn_subtitle_index >= 0 else "",
     )
     directory = session.make_temp_directory()
     session.start_server(directory, paced=args.mode == "progressive")
-    if args.subtitle_track >= 0:
+    # subtitle_url defaults to a WebVTT endpoint; clear it when there is no
+    # WebVTT to serve (no subtitle selected, or bitmap burn-in where the
+    # subtitles are already composited into the video frames).
+    if burn_subtitle_index >= 0 or args.subtitle_track < 0:
+        session.subtitle_url = None
+    if args.subtitle_track >= 0 and burn_subtitle_index < 0:
         session.start_child(build_subtitle_command(
             source, directory / "subtitle.vtt", args.subtitle_track,
             start_at=args.start_at,
@@ -350,6 +358,7 @@ def run_file(args, session: CastSession) -> int:
         segment_duration=args.segment_duration, encoder=encoder,
         vaapi_device=args.vaapi_device, quality=args.quality,
         start_at=args.start_at, audio_index=args.audio_track,
+        burn_subtitle_index=burn_subtitle_index,
     )
     session.args.title = args.title or source.stem
     session.start_child(command)
