@@ -4,6 +4,8 @@
 
 A KDE/Kirigami Chromecast controller with Webpage, Media URL, Local A/V, and Pipewire screen capture support. Seekable progressive playback, audio/subtitle track selection for multi-track MKV files, and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC. Stream your Definitely Legally Acquired anime videos to your dumpy workshop tv across the house.
 
+[dec05eba](https://git.dec05eba.com/gpu-screen-recorder)'s inimitable `gpu-screen-recorder` required for pipewire capture.
+
 Transcoding is done on the fly to make usability as seamless and true-to-original as possible.
 
 # Why it exists
