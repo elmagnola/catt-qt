@@ -8,7 +8,7 @@ Transcoding is done on the fly to make usability as seamless and true-to-origina
 
 # Why it exists
 
-I refused to let my Gen 1 chromecast become useless. With it, that old chromecast can display local videos, youtube, even stream a linux desktop (albeit with some lag)
+All good tinkerers stretch hardware far beyond the sell-by date. I rejected the thought of letting my Gen 1 chromecast remains useless. I refused to let it rot in a drawer; I'm not soulless, plus, have you seen the price of RAM lately?
 
 Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt) and [Stavros Korokithakis's catt](https://github.com/skorokithakis/catt). 
 
