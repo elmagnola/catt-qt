@@ -1,0 +1,36 @@
+[build-system]
+build-backend = "flit_core.buildapi"
+requires = [
+    "flit_core >=3.12.0, <4",
+]
+
+[project]
+name = "cattqt"
+requires-python = ">=3.10"
+readme = "README.md"
+dependencies = [
+    "PySide6",
+    "catt",
+    "pychromecast >=14.0.0",
+    "requests",
+]
+authors = [
+    {name = "Scott Moreau", email = "oreaus@gmail.com"},
+]
+maintainers = [
+    {name = "Magnola"},
+]
+license = {text = "GPL-3.0-or-later"}
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+]
+dynamic = ["version", "description"]
+keywords = ["chromecast", "catt", "google", "kde", "qt6"]
+
+[project.urls]
+Source = "https://github.com/elmagnola/catt-qt"
+Upstream = "https://github.com/soreau/catt-qt"
+
+[project.scripts]
+catt-qt = "cattqt:main"
+catt-qt-relay = "cattqt.relay.session:main"

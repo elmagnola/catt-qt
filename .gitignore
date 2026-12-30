@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Arch Linux/makepkg
+pkg/
+src/
+*.pkg.tar
+*.pkg.tar.zst
+*.src.tar.gz
+
+# Test and diagnostic output
+*.log
+.coverage
+htmlcov/

@@ -1,0 +1,99 @@
+# catt-qt 6.1
+
+A KDE/Kirigami Chromecast controller with four input routes and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC.
+
+Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt), with an integrated transcoding relay and PipeWire capture route. The integrated relay and subsequent modifications are copyright © 2026 Magnola; original catt-qt attribution remains with Scott Moreau.
+
+## Build and install on Arch Linux
+
+```sh
+git clone https://github.com/elmagnola/catt-qt.git
+cd catt-qt
+makepkg -f
+sudo pacman -U catt-qt-6.1-1-any.pkg.tar.zst
+catt-qt
+```
+
+The package and source tree include the relay; no separate relay project is required. FFmpeg is a package dependency. Install `gpu-screen-recorder` for the PipeWire route (an optional package dependency on Arch).
+
+To add a device without mDNS discovery:
+
+```sh
+catt-qt --device CHROMECAST_IP
+```
+
+## Input routes
+
+Choose a route in the selector below the transport controls:
+
+| Route | Action |
+| --- | --- |
+| **Media file** | Choose **Browse** or enter an absolute path. H.264 and other supported media keep using `catt`. Detected HEVC is automatically transcoded to H.264 through VAAPI when available. |
+| **Media URL** | Cast a direct audio/video URL through `catt`. |
+| **Web page** | Cast a web page through `catt`’s site receiver. |
+| **PipeWire screen / window** | Choose **Select & cast**, then pick a monitor, window, screen, or virtual desktop in KDE’s portal dialog. GPU Screen Recorder encodes H.264/AAC directly; the relay does not re-encode it. |
+
+HEVC detection and conversion are silent during ordinary casting. The status text only says **Casting…**. If probing fails, catt-qt quietly falls back to the normal direct-cast path.
+
+## Options and relay log
+
+Open **Options** beside the route selector:
+
+- **Transcode HEVC files automatically (silent)** is enabled by default and persisted.
+- **Capture verbose relay output** enables diagnostic logging and is also persisted.
+- **View relay output** opens the log viewer. It is additionally available under **More → Relay output**.
+- PipeWire options include capture FPS, PulseAudio/PipeWire audio source, and whether to remember the portal selection. Leave **Remember the portal selection** off to be asked for a source each time.
+
+List audio sources with:
+
+```sh
+gpu-screen-recorder --list-audio-devices
+```
+
+The log is batched and capped at 500 lines by default. Use **Clear** to reset it. Normal casting does not show relay commands or HTTP requests.
+
+Press the transport **Stop** button to stop both Chromecast playback and the relay/recorder. Temporary HLS segments are removed on natural completion, errors, Ctrl-C, and SIGTERM.
+
+## File playback modes
+
+The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. It behaves like a live stream and cannot seek.
+
+For fully seekable file playback, edit `~/.config/catt-qt/settings.json`:
+
+```json
+{
+  "transcode_enabled": true,
+  "transcode_mode": "vod",
+  "transcode_encoder": "auto",
+  "transcode_segment_duration": 1.0,
+  "relay_verbose": false,
+  "live_fps": 30,
+  "live_audio_source": "default_output",
+  "live_restore_portal": false,
+  "live_segment_duration": 1.0,
+  "live_window_size": 4,
+  "relay_connect_timeout": 3.0
+}
+```
+
+`vod` waits for the complete transcode before playback. A restored or explicitly requested start position automatically selects VOD for that HEVC cast and shows **Preparing seekable transcode…** while it waits.
+
+## Compatibility notes
+
+- First/second-generation Chromecasts support H.264 High up to level 4.1, typically 1080p30. The relay does not automatically downscale or cap frame rate.
+- HLS live capture has several seconds of latency; it is not WebRTC-low-latency streaming.
+- Relay file casts use the first video and audio streams. Subtitle tracks and HDR tone mapping are not preserved.
+- The temporary HTTP server is intended for a trusted LAN. Router client isolation or firewall rules can prevent the Chromecast from reaching the PC.
+
+For advanced standalone use, the same integrated engine is available as `catt-qt-relay --help`.
+
+## Build and test
+
+Run these commands from the repository root:
+
+```sh
+python3 -m unittest discover -s tests -t . -v
+makepkg -f
+```
+
+The suite covers route selection, silent argument construction, playlist pacing, codec selection, bounded logging, rescan behavior, and process-tree cleanup. Physical-device tests should additionally verify `PLAYING`, ordered segment requests, `FINISHED`, live capture, and absence of orphan processes after Stop.

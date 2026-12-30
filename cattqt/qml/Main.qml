@@ -1,0 +1,202 @@
+import QtQuick
+import QtQuick.Controls as QQC
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+Kirigami.ApplicationWindow {
+    id: root
+    objectName: "mainWindow"
+
+    title: "Cast All The Things"
+    width: cast.settings.window_width
+    height: cast.settings.window_height
+    minimumWidth: 400
+    minimumHeight: 560
+
+    // Centre the toolbar actions: with an empty page title the default
+    // right-justification left a large dead gap on the left and made the
+    // few controls look stranded at the window edge. (Any non-right
+    // alignment hides the title, which is intentionally empty here.)
+    pageStack.globalToolBar.toolbarActionAlignment: Qt.AlignHCenter
+
+    // A fixed player layout, not a scrolling document: the preview card
+    // absorbs whatever vertical space the fixed rows leave. Using a plain
+    // Page (rather than ScrollablePage) means no scrollbar is ever shown,
+    // and the column simply flexes with the window.
+    pageStack.initialPage: Kirigami.Page {
+        id: page
+        // The window titlebar already carries the app name; a second
+        // header title just burned vertical space.
+        title: ""
+
+        background: Rectangle {
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#1a1d25" }
+                GradientStop { position: 1.0; color: "#111318" }
+            }
+        }
+
+        // Persistent status row: collapses to zero height when empty.
+        header: QQC.Label {
+            width: parent.width
+            leftPadding: Kirigami.Units.gridUnit
+            rightPadding: Kirigami.Units.gridUnit
+            visible: cast.message.length > 0
+            text: cast.message
+            elide: Text.ElideRight
+            color: Ember.textDim
+            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.9
+        }
+
+        actions: [
+            Kirigami.Action {
+                text: "Rescan"
+                icon.name: "view-refresh"
+                enabled: !cast.busy
+                onTriggered: cast.rescan()
+            },
+            // Subtitles only make sense while a device with tracks is
+            // connected; hiding it otherwise avoids a dead, greyed-out
+            // button permanently parked in the toolbar.
+            Kirigami.Action {
+                text: "Subtitles"
+                icon.name: "view-subtitle"
+                visible: cast.current !== null
+                         && cast.current.subtitleTracks.length > 0
+                onTriggered: subtitlesSheet.open()
+            },
+            Kirigami.Action {
+                text: "Device"
+                icon.name: "help-about"
+                onTriggered: infoSheet.open()
+            },
+            Kirigami.Action {
+                text: "More"
+                icon.name: "overflow-menu"
+                Kirigami.Action {
+                    text: "Relay output"
+                    icon.name: "view-list-text"
+                    onTriggered: logSheet.open()
+                }
+                Kirigami.Action {
+                    text: "Add device by IP"
+                    icon.name: "list-add"
+                    onTriggered: addHostSheet.open()
+                }
+                Kirigami.Action {
+                    text: "Reboot device"
+                    icon.name: "system-reboot"
+                    enabled: cast.current !== null
+                    onTriggered: cast.reboot()
+                }
+                Kirigami.Action {
+                    text: "Save state"
+                    icon.name: "document-save"
+                    enabled: cast.current !== null
+                    onTriggered: cast.saveState()
+                }
+                Kirigami.Action {
+                    text: "Restore state"
+                    icon.name: "document-revert"
+                    enabled: cast.current !== null
+                    onTriggered: cast.restoreState()
+                }
+            }
+        ]
+
+        ColumnLayout {
+            // Fill the page's content area; Kirigami's page padding already
+            // supplies the outer margins.
+            anchors.fill: parent
+            spacing: Kirigami.Units.largeSpacing
+
+            DeviceBar {
+                id: deviceBar
+                Layout.fillWidth: true
+                Layout.topMargin: Kirigami.Units.smallSpacing
+            }
+
+            PreviewCard {
+                Layout.fillWidth: true
+                // Grow into whatever viewport space the fixed rows leave,
+                // so an idle window has no dead zone and no scrollbar.
+                Layout.fillHeight: true
+                Layout.minimumHeight: 160
+            }
+
+            // One console card for playback, volume and casting: the
+            // previous stacked rows read as unrelated fragments.
+            Kirigami.ShadowedRectangle {
+                id: consoleCard
+                Layout.fillWidth: true
+                radius: 14
+                color: Ember.surface
+                shadow.size: 6
+                shadow.color: Ember.shadow
+                // ShadowedRectangle has no implicit content sizing, and
+                // bottom-anchoring the column against it would loop.
+                implicitHeight: consoleColumn.implicitHeight
+                                + 2 * Kirigami.Units.largeSpacing
+
+                ColumnLayout {
+                    id: consoleColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Kirigami.Units.largeSpacing
+                    spacing: Kirigami.Units.smallSpacing
+
+                    TransportBar {
+                        Layout.fillWidth: true
+                    }
+
+                    VolumeBar {
+                        Layout.fillWidth: true
+                    }
+
+                    Kirigami.Separator {
+                        Layout.fillWidth: true
+                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        Layout.bottomMargin: Kirigami.Units.smallSpacing
+                    }
+
+                    CastBar {
+                        Layout.fillWidth: true
+                        onOptionsRequested: optionsSheet.open()
+                    }
+                }
+            }
+        }
+    }
+
+    SubtitlesSheet {
+        id: subtitlesSheet
+        parent: root.overlay.parent
+    }
+
+    InfoSheet {
+        id: infoSheet
+        parent: root.overlay.parent
+    }
+
+    OptionsSheet {
+        id: optionsSheet
+        objectName: "optionsSheet"
+        parent: root.overlay.parent
+        onLogRequested: {
+            optionsSheet.close();
+            logSheet.open();
+        }
+    }
+
+    LogSheet {
+        id: logSheet
+        objectName: "logSheet"
+        parent: root.overlay.parent
+    }
+
+    AddHostSheet {
+        id: addHostSheet
+        parent: root.overlay.parent
+    }
+}
