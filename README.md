@@ -1,6 +1,6 @@
 # catt-qt 6.2
 
-A KDE/Kirigami Chromecast controller with four input routes and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC.
+A KDE/Kirigami Chromecast controller with four input routes, seekable progressive playback, audio/subtitle track selection for multi-track MKV files, and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC.
 
 Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt), with an integrated transcoding relay and PipeWire capture route. The integrated relay and subsequent modifications are copyright © 2026 Magnola; original catt-qt attribution remains with Scott Moreau.
 
@@ -37,7 +37,7 @@ HEVC detection and conversion are silent during ordinary casting. The status tex
 
 ## Audio and subtitle tracks
 
-The **Audio** and **Subtitles** buttons sit between **Device** and **More**. They are gray when track selection is not applicable. Audio requires multiple streams; Subtitles is available when the receiver or file provides a usable text track.
+The **Audio** and **Subtitles** buttons are top-level toolbar actions between **Device** and the hamburger overflow menu. They are gray when track selection is not applicable. Audio requires multiple streams; Subtitles is available when the receiver or file provides a usable text track. Secondary commands sit directly in that single hamburger menu, with no nested **More** submenu.
 
 Multi-track local files use the relay from the start. The default audio stream (or the first stream) is selected initially, and embedded subtitles start off. Changing a track briefly restarts playback at the current position with the new selection. Seeking preserves the selected tracks.
 
@@ -49,7 +49,7 @@ Open **Options** beside the route selector:
 
 - **Transcode HEVC files automatically (silent)** is enabled by default and persisted.
 - **Capture verbose relay output** enables diagnostic logging and is also persisted.
-- **View relay output** opens the log viewer. It is additionally available under **More → Relay output**.
+- **View relay output** opens the log viewer. It is additionally available under **hamburger menu → Relay output**.
 - PipeWire options include capture FPS, PulseAudio/PipeWire audio source, and whether to remember the portal selection. Leave **Remember the portal selection** off to be asked for a source each time.
 
 List audio sources with:

@@ -77,37 +77,40 @@ Kirigami.ApplicationWindow {
                          && cast.current.supportedSubtitleTrackCount > 0
                 onTriggered: subtitlesSheet.open()
             },
+            // Secondary commands belong to Kirigami's one automatic overflow
+            // menu. A nested "More" action would add a second menu depth.
             Kirigami.Action {
-                text: "More"
-                icon.name: "overflow-menu"
-                Kirigami.Action {
-                    text: "Relay output"
-                    icon.name: "view-list-text"
-                    onTriggered: logSheet.open()
-                }
-                Kirigami.Action {
-                    text: "Add device by IP"
-                    icon.name: "list-add"
-                    onTriggered: addHostSheet.open()
-                }
-                Kirigami.Action {
-                    text: "Reboot device"
-                    icon.name: "system-reboot"
-                    enabled: cast.current !== null
-                    onTriggered: cast.reboot()
-                }
-                Kirigami.Action {
-                    text: "Save state"
-                    icon.name: "document-save"
-                    enabled: cast.current !== null
-                    onTriggered: cast.saveState()
-                }
-                Kirigami.Action {
-                    text: "Restore state"
-                    icon.name: "document-revert"
-                    enabled: cast.current !== null
-                    onTriggered: cast.restoreState()
-                }
+                text: "Relay output"
+                icon.name: "view-list-text"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: logSheet.open()
+            },
+            Kirigami.Action {
+                text: "Add device by IP"
+                icon.name: "list-add"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: addHostSheet.open()
+            },
+            Kirigami.Action {
+                text: "Reboot device"
+                icon.name: "system-reboot"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: cast.current !== null
+                onTriggered: cast.reboot()
+            },
+            Kirigami.Action {
+                text: "Save state"
+                icon.name: "document-save"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: cast.current !== null
+                onTriggered: cast.saveState()
+            },
+            Kirigami.Action {
+                text: "Restore state"
+                icon.name: "document-revert"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: cast.current !== null
+                onTriggered: cast.restoreState()
             }
         ]
 

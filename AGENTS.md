@@ -6,12 +6,13 @@
 - `cattqt/castdevice.py` owns per-device state, asynchronous codec/duration/track probes, direct `catt` subprocesses, integrated relay subprocesses, seek offsets, track selection, and stop/cleanup behavior.
 - `cattqt/transcode.py` builds internal `sys.executable -m cattqt.relay` file and PipeWire commands, including progressive `--start-at` seek restarts and audio/subtitle track selection. There is no external relay-command setting.
 - `cattqt/relay/` contains the HLS server, media probing/FFmpeg construction, and Cast session lifecycle. `catt-qt-relay` exposes the same engine as a CLI.
-- `cattqt/qml/CastBar.qml` selects routes 0=file, 1=direct media URL, 2=web page, 3=PipeWire portal. `TrackSheet.qml` is shared by the Audio and Subtitles actions; `OptionsSheet.qml` and `LogSheet.qml` expose relay/capture settings and diagnostics.
+- `cattqt/qml/CastBar.qml` selects routes 0=file, 1=direct media URL, 2=web page, 3=PipeWire portal. `TrackSheet.qml` is shared by the top-level Audio and Subtitles actions; `OptionsSheet.qml` and `LogSheet.qml` expose relay/capture settings and diagnostics. Secondary page actions use `DisplayHint.AlwaysHide` in Kirigami's single overflow menu.
 
 ## Invariants
 
 - Automatic HEVC handling is silent in ordinary casts. Probe work is asynchronous and guarded by `_cast_request_serial`; stale completions must not start a cast. Probe failure falls back to direct `catt` and only logs when verbose capture is enabled.
 - Direct media URLs and web pages are distinct routes. Do not collapse them while simplifying the selector.
+- Keep secondary commands at one submenu depth: do not nest an explicit `More` action inside Kirigami's automatic overflow menu. Audio and Subtitles remain top-level actions with text labels and disabled states when inapplicable.
 - Single-track H.264/direct-supported inputs retain the existing `catt` path. Multi-track files use the relay so audio mapping and embedded subtitle selection are real. Live PipeWire capture is encoded once by GPU Screen Recorder, never re-encoded by the relay.
 - Progressive file playlists are retained, zero-based EVENT playlists exposed through request pacing. Never combine pacing with deleted/sliding live segments. Cast HLS requires CORS, `application/vnd.apple.mpegurl`, and no-cache playlist responses.
 - A requested initial seek automatically uses VOD. Ordinary progressive HEVC detection must not gain a transcoding status message.
