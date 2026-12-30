@@ -84,18 +84,40 @@ def build_ffmpeg_command(
 ) -> list[str]:
     playlist = output_directory / "stream.m3u8"
     command = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"]
+    burning = burn_subtitle_index >= 0
+    seeking = start_at > 0
     # Burning bitmap subtitles (PGS/DVD) into the video requires software
     # re-encoding; stream copy and VAAPI overlay cannot composite sparse
     # bitmap subtitle frames reliably.
-    burning = burn_subtitle_index >= 0
     if burning and encoder in ("copy", "vaapi"):
         encoder = "libx264"
-    if encoder == "vaapi":
+
+    # Chromecast's HLS/MPEG-TS player cannot decode multi-channel (5.1+)
+    # AAC. Only confirmed stereo/mono AAC is a candidate for stream copy;
+    # anything wider or unknown is downmixed to stereo.
+    audio_copy_ok = (
+        info.audio_codec == "aac" and 0 < info.audio_channels <= 2
+    )
+    transcode_audio = bool(info.audio_codec) and not audio_copy_ok
+    transcode_video = burning or encoder != "copy"
+
+    if seeking and info.audio_codec and transcode_video != transcode_audio:
+        # Mixing stream copy and transcode under -ss input seeking resets
+        # timestamps inconsistently between the two streams, desyncing A/V
+        # by the seek offset. Transcode both so they share one timestamp
+        # pipeline. This only triggers for combinations that were already
+        # broken; matched copy/copy and transcode/transcode are unaffected.
+        transcode_video = True
+        transcode_audio = True
+        if encoder == "copy":
+            encoder = "libx264"
+
+    if encoder == "vaapi" and transcode_video:
         command += [
             "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi",
             "-vaapi_device", vaapi_device,
         ]
-    if start_at > 0:
+    if seeking:
         # Input seeking is accurate while transcoding and makes the new HLS
         # timeline start at zero; the GUI adds start_at back for display.
         command += ["-ss", str(start_at)]
@@ -121,7 +143,7 @@ def build_ffmpeg_command(
         command += [
             "-map", "0:v:0", "-map", f"0:a:{audio_index}?",
         ]
-        if encoder == "copy":
+        if not transcode_video:
             command += ["-c:v", "copy"]
         elif encoder == "vaapi":
             command += [
@@ -136,15 +158,12 @@ def build_ffmpeg_command(
                 "-bf", "0", "-g", str(gop_size),
             ]
 
-    # Chromecast's HLS/MPEG-TS player cannot decode multi-channel (5.1+)
-    # AAC. Copy only confirmed stereo/mono AAC through; downmix anything
-    # wider or unknown to stereo.
-    if info.audio_codec == "aac" and 0 < info.audio_channels <= 2:
-        command += ["-c:a", "copy"]
-    elif info.audio_codec:
-        command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
-    else:
+    if not info.audio_codec:
         command += ["-an"]
+    elif not transcode_audio:
+        command += ["-c:a", "copy"]
+    else:
+        command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
 
     command += [
         "-f", "hls",

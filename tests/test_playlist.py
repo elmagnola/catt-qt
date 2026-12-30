@@ -168,6 +168,74 @@ class MediaCommandTests(unittest.TestCase):
         self.assertGreater(sought.index("-ss"), sought.index("-i"))
         self.assertLess(sought.index("-ss"), sought.index("-map"))
 
+    def _av_codecs(self, command):
+        video = command[command.index("-c:v") + 1]
+        audio = command[command.index("-c:a") + 1] if "-c:a" in command else None
+        return video, audio
+
+    def test_seek_with_transcoded_video_forces_audio_transcode(self):
+        """-ss input seeking resets timestamps inconsistently between a
+        transcoded stream and a stream-copied one, desyncing A/V by the
+        seek offset. When video is transcoded, audio must be too."""
+        stereo = MediaInfo(
+            "hevc", "aac", 1920, 1080, 30, 10, audio_channels=2
+        )
+        # No seek: stereo AAC copy alongside VAAPI video is fine.
+        cmd = build_ffmpeg_command(
+            Path("/s.mkv"), Path("/o"), stereo, mode="progressive",
+            segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+        )
+        self.assertEqual(self._av_codecs(cmd), ("h264_vaapi", "copy"))
+        # With seek: audio must be transcoded to match video.
+        cmd = build_ffmpeg_command(
+            Path("/s.mkv"), Path("/o"), stereo, mode="progressive",
+            segment_duration=2, encoder="vaapi",
+            vaapi_device="/dev/dri/renderD128", quality=20, start_at=5,
+        )
+        self.assertEqual(self._av_codecs(cmd), ("h264_vaapi", "aac"))
+
+    def test_seek_with_burnin_forces_audio_transcode(self):
+        """Burn-in always transcodes video; seeking must not leave audio
+        as a stream copy or A/V desyncs."""
+        stereo = MediaInfo(
+            "hevc", "aac", 1920, 1080, 30, 10, audio_channels=2
+        )
+        cmd = build_ffmpeg_command(
+            Path("/s.mkv"), Path("/o"), stereo, mode="progressive",
+            segment_duration=2, encoder="copy",
+            vaapi_device="/dev/dri/renderD128", quality=20,
+            start_at=5, burn_subtitle_index=0,
+        )
+        self.assertEqual(self._av_codecs(cmd), ("libx264", "aac"))
+
+    def test_seek_with_copied_video_and_surround_audio_forces_video_transcode(self):
+        """When audio must be transcoded (5.1) but video would be copied,
+        seeking forces video transcode too — a copied video stream and a
+        transcoded audio stream desync under -ss."""
+        surround_h264 = MediaInfo(
+            "h264", "aac", 1920, 1080, 30, 10, audio_channels=6
+        )
+        cmd = build_ffmpeg_command(
+            Path("/s.mkv"), Path("/o"), surround_h264, mode="progressive",
+            segment_duration=2, encoder="copy",
+            vaapi_device="/dev/dri/renderD128", quality=20, start_at=5,
+        )
+        self.assertEqual(self._av_codecs(cmd), ("libx264", "aac"))
+
+    def test_seek_with_both_copy_stays_copy(self):
+        """Matched copy/copy under seek keeps A/V sync (both streams keep
+        original timestamps); don't force transcoding unnecessarily."""
+        stereo_h264 = MediaInfo(
+            "h264", "aac", 1920, 1080, 30, 10, audio_channels=2
+        )
+        cmd = build_ffmpeg_command(
+            Path("/s.mkv"), Path("/o"), stereo_h264, mode="progressive",
+            segment_duration=2, encoder="copy",
+            vaapi_device="/dev/dri/renderD128", quality=20, start_at=5,
+        )
+        self.assertEqual(self._av_codecs(cmd), ("copy", "copy"))
+
     def test_start_at_places_input_seek_before_input(self):
         command = build_ffmpeg_command(
             Path("/source.mkv"), Path("/output"), self.info, mode="progressive",

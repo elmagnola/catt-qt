@@ -23,6 +23,7 @@
 - Natural completion must not send a late `stop()` into an auto-advanced cast. Replacement casts terminate the old process before starting the new one. When replacing a direct `catt` cast, the Chromecast is also sent `media_controller.stop()` + `quit_app()` so receiver apps like YouTube don't hang on their idle screen and block the next cast. Relay casts self-clean via `CastSession.close()` and skip this explicit reset.
 - Only `FINISHED` idle reason auto-advances the local file playlist. `ERROR` surfaces a message to the user instead of silently skipping through unplayable files. `CANCELLED`/`INTERRUPTED` never auto-advance.
 - Multi-channel (5.1+) AAC is always re-encoded to stereo for HLS — the Chromecast's MPEG-TS player cannot decode surround AAC. Only confirmed stereo/mono AAC (1-2 channels) is stream-copied; unknown channel counts default to re-encoding.
+- Never mix stream copy and transcode under `-ss` input seeking: FFmpeg resets timestamps inconsistently between a copied stream and a transcoded one, desyncing A/V by the seek offset. When `start_at > 0` and the video/audio treatments would differ, both are transcoded. Matched copy/copy and transcode/transcode are unaffected, and initial playback (no seek) is unchanged.
 - SIGTERM terminates the producer immediately, even during a slow Cast connection. GUI cleanup also has a Linux producer-process-group fallback. Temporary segments and all timers are cleaned on every exit path.
 - Rescans retain devices with running cast processes instead of stopping playback.
 
