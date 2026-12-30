@@ -2,13 +2,13 @@
 
 ![Screenshot](img/demo.png)
 
-A KDE/Kirigami Chromecast controller with four input routes, seekable progressive playback, audio/subtitle track selection for multi-track MKV files, and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC.
+A KDE/Kirigami Chromecast controller with Webpage, Media URL, Local A/V, and Pipewire screen capture support. Seekable progressive playback, audio/subtitle track selection for multi-track MKV files, and an integrated H.264/AAC HLS relay for older Chromecasts that cannot decode HEVC. Stream your Definitely Legally Acquired anime videos to your dumpy workshop tv across the house.
+
+Transcoding is done on the fly to make usability as seamless and true-to-original as possible.
 
 # Why it exists
 
-I refused to let my Gen 1 chromecast become useless; I'm cheap, and I also abhor e-waste. With it, that old chromecast can display local videos, youtube, even stream a linux desktop (albeit with some lag)
-
-Transcoding is done on the fly to make usability as seamless and true-to-original as possible.
+I refused to let my Gen 1 chromecast become useless. With it, that old chromecast can display local videos, youtube, even stream a linux desktop (albeit with some lag)
 
 Based on [Scott Moreau’s catt-qt](https://github.com/soreau/catt-qt) and [Stavros Korokithakis's catt](https://github.com/skorokithakis/catt). 
 
