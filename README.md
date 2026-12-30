@@ -33,13 +33,13 @@ Choose a route in the selector below the transport controls:
 | **Web page** | Cast a web page through `catt`’s site receiver. |
 | **PipeWire screen / window** | Choose **Select & cast**, then pick a monitor, window, screen, or virtual desktop in KDE’s portal dialog. GPU Screen Recorder encodes H.264/AAC directly; the relay does not re-encode it. |
 
-HEVC detection and conversion are silent during ordinary casting. The status text only says **Casting…**. If probing fails, catt-qt quietly falls back to the normal direct-cast path.
+HEVC detection and conversion are silent during ordinary casting. The status text only says **Casting…**. If probing fails, catt-qt quietly falls back to the normal direct-cast path. When switching from a direct cast (such as a YouTube URL) to a new source, the Chromecast receiver app is stopped and quit first so it doesn't hang on its idle screen.
 
 ## Audio and subtitle tracks
 
-The **Audio** and **Subtitles** buttons are top-level toolbar actions between **Device** and the hamburger overflow menu. They are gray when track selection is not applicable. Audio requires multiple streams; Subtitles is available when the receiver or file provides a usable text track. Secondary commands sit directly in that single hamburger menu, with no nested **More** submenu.
+The **Audio** and **Subtitles** buttons are top-level toolbar actions between **Device** and the hamburger overflow menu. They are gray when track selection is not applicable. Audio requires multiple streams; Subtitles is available when the file has any embedded subtitle tracks (bitmap tracks such as PGS are listed but marked unavailable). Secondary commands sit directly in that single hamburger menu, with no nested **More** submenu.
 
-Multi-track local files use the relay from the start. The default audio stream (or the first stream) is selected initially, and embedded subtitles start off. Changing a track briefly restarts playback at the current position with the new selection. Seeking preserves the selected tracks.
+Multi-track local files (multiple audio streams or any embedded subtitle tracks) use the relay from the start. The default audio stream (or the first stream) is selected initially, and embedded subtitles start off. Changing a track briefly restarts playback at the current position with the new selection. Seeking preserves the selected tracks.
 
 Audio is mapped directly from the selected MKV stream and copied when it is AAC, otherwise converted to AAC. ASS, SSA, SubRip, MOV_TEXT, and WebVTT subtitles are extracted as selectable WebVTT. Bitmap subtitles such as PGS and DVD are shown as unavailable rather than failing during playback. Receiver-provided subtitles on direct casts can still be toggled without a relay restart.
 

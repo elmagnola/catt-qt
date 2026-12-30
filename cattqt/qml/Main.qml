@@ -74,7 +74,7 @@ Kirigami.ApplicationWindow {
                 text: "Subtitles"
                 icon.name: "view-subtitle"
                 enabled: cast.current !== null
-                         && cast.current.supportedSubtitleTrackCount > 0
+                         && cast.current.subtitleTracks.length > 0
                 onTriggered: subtitlesSheet.open()
             },
             // Secondary commands belong to Kirigami's one automatic overflow

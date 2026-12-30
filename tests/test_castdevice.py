@@ -27,6 +27,61 @@ class ProcessCleanupTests(unittest.TestCase):
             [mock.call(123, signal.SIGKILL), mock.call(456, signal.SIGKILL)],
         )
 
+    @mock.patch("cattqt.castdevice.run_async")
+    def test_prepare_for_new_cast_stops_chromecast_after_direct_cast(self, run_async):
+        """Switching from a direct catt cast (e.g. YouTube URL) must stop
+        and quit the Chromecast receiver app before the next cast."""
+        device = mock.Mock()
+        device._process_is_relay = False
+        device._process = object()
+
+        CastDevice._prepare_for_new_cast(device)
+
+        device.kill_process.assert_called_once()
+        device._stop_chromecast.assert_called_once()
+
+    @mock.patch("cattqt.castdevice.run_async")
+    def test_prepare_for_new_cast_skips_chromecast_stop_after_relay(self, run_async):
+        """Relay casts clean up the Chromecast themselves via
+        CastSession.close(); don't double-stop."""
+        device = mock.Mock()
+        device._process_is_relay = True
+        device._process = object()
+
+        CastDevice._prepare_for_new_cast(device)
+
+        device.kill_process.assert_called_once()
+        device._stop_chromecast.assert_not_called()
+
+    @mock.patch("cattqt.castdevice.run_async")
+    def test_prepare_for_new_cast_with_no_process_is_noop(self, run_async):
+        device = mock.Mock()
+        device._process_is_relay = False
+        device._process = None
+
+        CastDevice._prepare_for_new_cast(device)
+
+        device.kill_process.assert_called_once()
+        device._stop_chromecast.assert_not_called()
+
+    def test_stop_chromecast_sends_stop_and_quit_app(self):
+        """The Chromecast reset must both stop media and quit the receiver
+        app so the idle screen doesn't block the next cast."""
+        device = mock.Mock()
+        cast = mock.Mock()
+        device._cast = cast
+
+        # Capture the function passed to run_async and call it directly
+        captured = {}
+        def fake_run_async(fn, on_success, on_error):
+            captured['fn'] = fn
+        with mock.patch("cattqt.castdevice.run_async", side_effect=fake_run_async):
+            CastDevice._stop_chromecast(device)
+
+        captured['fn']()
+        cast.media_controller.stop.assert_called_once()
+        cast.quit_app.assert_called_once()
+
 
 class TrackSelectionTests(unittest.TestCase):
     def test_probe_selects_default_audio_and_requires_track_relay(self):
@@ -115,6 +170,129 @@ class TrackSelectionTests(unittest.TestCase):
         CastDevice.setSubtitle(device, 1)
         self.assertEqual(device._active_subtitle_track, 0)
         device._restart_relay_at.assert_not_called()
+
+    def test_empty_chromecast_status_does_not_wipe_probed_subtitle_tracks(self):
+        """Direct catt casts report empty subtitle lists; don't let that
+        erase the ffprobe results that populated _subtitle_tracks."""
+        device = mock.Mock()
+        device._track_control = False
+        device._awaiting_relay_content = False
+        device._subtitle_tracks = [
+            {"id": 0, "name": "English", "supported": True},
+            {"id": 1, "name": "Japanese", "supported": True},
+        ]
+        device._active_subtitle_track = -1
+        device._local_duration = 100.0
+        device._finite_source = True
+        device._live = False
+        device._starting = False
+        device._pending_seek = None
+        device._media_key = None
+        device._finish_handled_key = None
+        device._relay_offset = 0.0
+        device._seek_target = None
+        device._position = 0.0
+        device._duration = 100.0
+        device._playing = True
+        device._paused = False
+        device._title = "Test"
+        device._artist = ""
+        device._album = ""
+
+        status = SimpleNamespace(
+            player_state="PLAYING",
+            stream_type="BUFFERED",
+            title="Test",
+            artist=None,
+            album_name=None,
+            media_custom_data={},
+            duration=100.0,
+            adjusted_current_time=0.0,
+            current_time=0.0,
+            content_id="test",
+            images=[],
+            idle_reason=None,
+            subtitle_tracks=[],  # Chromecast reports nothing
+            current_subtitle_tracks=[],
+        )
+
+        CastDevice._on_media_status(device, status)
+
+        # Probed tracks must survive the empty Chromecast status
+        self.assertEqual(len(device._subtitle_tracks), 2)
+
+    def test_chromecast_tracks_replace_probe_when_receiver_reports_them(self):
+        """When the Chromecast does report tracks (e.g. remote URL cast),
+        those take precedence over stale local data."""
+        device = mock.Mock()
+        device._track_control = False
+        device._awaiting_relay_content = False
+        device._subtitle_tracks = [
+            {"id": 0, "name": "Local probe track", "supported": True},
+        ]
+        device._active_subtitle_track = -1
+        device._local_duration = 0.0
+        device._finite_source = False
+        device._live = False
+        device._starting = False
+        device._pending_seek = None
+        device._media_key = None
+        device._finish_handled_key = None
+        device._relay_offset = 0.0
+        device._seek_target = None
+        device._position = 0.0
+        device._duration = 0.0
+        device._playing = True
+        device._paused = False
+        device._title = "Test"
+        device._artist = ""
+        device._album = ""
+
+        status = SimpleNamespace(
+            player_state="PLAYING",
+            stream_type="BUFFERED",
+            title="Test",
+            artist=None,
+            album_name=None,
+            media_custom_data={},
+            duration=0.0,
+            adjusted_current_time=0.0,
+            current_time=0.0,
+            content_id="test",
+            images=[],
+            idle_reason=None,
+            subtitle_tracks=[
+                {"type": "TEXT", "trackId": 5, "name": "Receiver English"},
+            ],
+            current_subtitle_tracks=[5],
+        )
+
+        CastDevice._on_media_status(device, status)
+
+        self.assertEqual(len(device._subtitle_tracks), 1)
+        self.assertEqual(device._subtitle_tracks[0]["id"], 5)
+        self.assertEqual(device._subtitle_tracks[0]["name"], "Receiver English")
+        self.assertEqual(device._active_subtitle_track, 5)
+
+    def test_probe_with_any_subtitle_tracks_requires_relay(self):
+        """Even bitmap-only subtitle tracks should trigger the relay so
+        they remain visible (as unavailable) instead of being wiped."""
+        device = mock.Mock()
+        device._cast_request_serial = 1
+        details = {
+            "codec": "h264",
+            "duration": 100.0,
+            "audio_tracks": [{"id": 0, "default": True}],
+            "subtitle_tracks": [
+                {"id": 0, "supported": False, "codec": "hdmv_pgs_subtitle"},
+            ],
+        }
+
+        CastDevice._cast_with_probe(
+            device, 1, "/video.mkv", {}, "", 0, details
+        )
+
+        self.assertTrue(device._needs_track_relay)
 
 
 class PlaybackTimingTests(unittest.TestCase):

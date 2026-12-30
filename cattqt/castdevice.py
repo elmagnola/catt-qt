@@ -302,6 +302,33 @@ class CastDevice(QObject):
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
+    def _stop_chromecast(self):
+        """Stop media and quit the receiver app on the Chromecast.
+
+        Killing a direct catt subprocess leaves the receiver app running on
+        the Chromecast. YouTube's idle screen, for example, blocks the
+        default media receiver from launching for the next cast. Relay casts
+        clean up after themselves via CastSession.close(), so only direct
+        casts need this explicit reset.
+        """
+        def send():
+            try:
+                self._cast.media_controller.stop()
+            except Exception:
+                pass
+            try:
+                self._cast.quit_app()
+            except Exception:
+                pass
+        run_async(send, None, lambda error: None)
+
+    def _prepare_for_new_cast(self):
+        """Stop the previous cast cleanly before starting a new one."""
+        was_direct = not self._process_is_relay and self._process is not None
+        self.kill_process()
+        if was_direct:
+            self._stop_chromecast()
+
     def _poll_process(self):
         if self._process is None:
             self._process_timer.stop()
@@ -528,7 +555,13 @@ class CastDevice(QObject):
         self._duration = _duration_of(status, self._local_duration)
         self._update_position(status)
         if not self._track_control:
-            self._subtitle_tracks = _normalise_tracks(status.subtitle_tracks)
+            chromecast_tracks = _normalise_tracks(status.subtitle_tracks)
+            # Direct catt casts frequently report an empty subtitle list even
+            # when the file has embedded tracks. Never let that wipe out the
+            # ffprobe results; only defer to the receiver when it actually
+            # reports tracks or when no local probe data exists (remote URLs).
+            if chromecast_tracks or not self._subtitle_tracks:
+                self._subtitle_tracks = chromecast_tracks
             active = list(status.current_subtitle_tracks or [])
             self._active_subtitle_track = active[0] if active else -1
 
@@ -901,7 +934,7 @@ class CastDevice(QObject):
             self._set_message("Start position must be a number", timeout=8)
             return
 
-        self.kill_process()
+        self._prepare_for_new_cast()
         if remote:
             self._local_directory = None
             self._local_filename = None
@@ -979,10 +1012,7 @@ class CastDevice(QObject):
             codec
             and (
                 len(self._audio_tracks) > 1
-                or any(
-                    track.get("supported", False)
-                    for track in self._subtitle_tracks
-                )
+                or len(self._subtitle_tracks) > 0
             )
         )
         self.changed.emit()
@@ -1078,7 +1108,7 @@ class CastDevice(QObject):
             return
         if "://" not in url:
             url = "https://" + url
-        self.kill_process()
+        self._prepare_for_new_cast()
         self._local_directory = None
         self._local_filename = None
         self._reset_playback_timing(finite_source=False)
@@ -1089,7 +1119,7 @@ class CastDevice(QObject):
     @Slot("QVariantMap")
     def castLive(self, options):
         options = options or {}
-        self.kill_process()
+        self._prepare_for_new_cast()
         self._local_directory = None
         self._local_filename = None
         self._reset_playback_timing(finite_source=False)
