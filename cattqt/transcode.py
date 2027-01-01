@@ -110,6 +110,31 @@ def _extra_args(settings):
     return list(extra_args)
 
 
+def _buffer_segments(settings, segment_duration):
+    explicit_segments = settings.get("transcode_buffer_segments")
+    if explicit_segments is not None:
+        try:
+            buffer_segments = int(explicit_segments)
+        except (TypeError, ValueError) as error:
+            raise RuntimeError(f"Invalid transcode buffer size: {error}") from error
+    else:
+        try:
+            seconds = float(settings.get("transcode_buffer_seconds", 0))
+        except (TypeError, ValueError) as error:
+            raise RuntimeError(f"Invalid transcode buffer size: {error}") from error
+        if (
+            not math.isfinite(seconds)
+            or (seconds != 0 and not 30 <= seconds <= 60)
+        ):
+            raise RuntimeError("transcode_buffer_seconds must be 0 or between 30 and 60")
+        buffer_segments = (
+            math.ceil(seconds / segment_duration) if seconds else DEFAULT_BUFFER_SEGMENTS
+        )
+    if not 1 <= buffer_segments <= 256:
+        raise RuntimeError("transcode_buffer_segments must be between 1 and 256")
+    return buffer_segments
+
+
 def relay_arguments(
     source, device, settings, *, title="", seek_to=0, start_at=0, verbose=False,
     audio_track=0, subtitle_track=-1, subtitle_language="und",
@@ -118,9 +143,7 @@ def relay_arguments(
         mode = settings["transcode_mode"]
         encoder = settings["transcode_encoder"]
         segment_duration = float(settings["transcode_segment_duration"])
-        buffer_segments = int(settings.get(
-            "transcode_buffer_segments", DEFAULT_BUFFER_SEGMENTS
-        ))
+        buffer_segments = _buffer_segments(settings, segment_duration)
         seek_to = float(seek_to)
         start_at = float(start_at)
         audio_track = int(audio_track)
@@ -139,10 +162,8 @@ def relay_arguments(
         raise RuntimeError("transcode_mode must be 'progressive' or 'vod'")
     if encoder not in ("auto", "vaapi", "libx264", "copy"):
         raise RuntimeError("transcode_encoder is invalid")
-    if segment_duration <= 0:
+    if not math.isfinite(segment_duration) or segment_duration <= 0:
         raise RuntimeError("transcode_segment_duration must be greater than zero")
-    if buffer_segments < 1:
-        raise RuntimeError("transcode_buffer_segments must be at least 1")
     if not math.isfinite(seek_to) or not math.isfinite(start_at):
         raise RuntimeError("Seek positions must be finite")
     if seek_to < 0 or start_at < 0:

@@ -32,7 +32,7 @@ QQC.Slider {
         implicitWidth: 14
         implicitHeight: 14
         radius: 7
-        color: control.enabled ? "#f6f3ec" : Ember.textDisabled
+        color: control.enabled ? Ember.handle : Ember.textDisabled
         border.width: control.down ? 2 : 0
         border.color: Ember.accent
         scale: control.down ? 1.25 : (control.hovered ? 1.1 : 1.0)

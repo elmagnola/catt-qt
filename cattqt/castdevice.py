@@ -1,5 +1,6 @@
 """State and control for one Chromecast device."""
 
+import math
 import os
 import signal
 import subprocess
@@ -753,7 +754,10 @@ class CastDevice(QObject):
     def seekTo(self, seconds):
         if self._live or (self._restart_on_seek and self._duration <= 0):
             return
-        seconds = max(0.0, float(seconds))
+        seconds = float(seconds)
+        if not math.isfinite(seconds):
+            return
+        seconds = max(0.0, seconds)
         restart = bool(
             self._duration > 0
             and self._restart_on_seek

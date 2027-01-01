@@ -325,6 +325,15 @@ class PlaybackTimingTests(unittest.TestCase):
         device._restart_progressive_relay.assert_called_once_with(42.0)
         device._run_quietly.assert_not_called()
 
+    def test_non_finite_position_is_rejected(self):
+        for position in (float("nan"), float("inf")):
+            device = mock.Mock()
+            device._live = False
+            device._restart_on_seek = False
+            CastDevice.seekTo(device, position)
+            device.positionChanged.emit.assert_not_called()
+            device._run_quietly.assert_not_called()
+
     def test_unknown_duration_progressive_seek_is_rejected(self):
         device = mock.Mock()
         device._live = False

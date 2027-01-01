@@ -46,11 +46,21 @@ def local_address_for(device: str) -> str:
 
 def connect_cast(device: str, timeout: float):
     info = pychromecast.discovery.get_device_info(device, timeout=timeout)
-    if not info:
-        raise RuntimeError(f"No Chromecast found at {device}")
-    host = (device, 8009, info.uuid, info.model_name, info.friendly_name)
+    if info:
+        host = (device, 8009, info.uuid, info.model_name, info.friendly_name)
+    else:
+        # Metadata requests and multicast discovery are optional here. A
+        # reachable Chromecast's Cast socket can work without either one.
+        host = (device, 8009, None, None, None)
     cast = pychromecast.get_chromecast_from_host(host, timeout=timeout)
-    cast.wait(timeout=timeout)
+    try:
+        cast.wait(timeout=timeout)
+    except BaseException:
+        try:
+            cast.disconnect()
+        except Exception:
+            pass
+        raise
     return cast
 
 
@@ -137,7 +147,9 @@ class CastSession:
         self.cast = connect_cast(self.args.device, self.args.connect_timeout)
         if self.stop_event.is_set():
             raise InterruptedError
-        LOGGER.info("Connected to %s", self.cast.cast_info.friendly_name)
+        LOGGER.info(
+            "Connected to %s", self.cast.cast_info.friendly_name or self.args.device
+        )
 
     def wait_for_segments(self, count: int, timeout: float = 90) -> None:
         playlist = self.server.playlist_path

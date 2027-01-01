@@ -58,6 +58,24 @@ class CastManagerTests(unittest.TestCase):
         self.assertEqual(self.manager._devices, [device])
         device.close.assert_not_called()
 
+    def test_relay_buffer_setting_is_validated_and_persisted(self):
+        self.manager.relayBufferSeconds = 45
+        self.assertEqual(self.manager.relayBufferSeconds, 45)
+        self.assertEqual(self.settings["transcode_buffer_seconds"], 45)
+        self.settings["transcode_buffer_seconds"] = 45
+        self.manager.relayBufferSeconds = 1
+        self.assertEqual(self.manager.relayBufferSeconds, 30)
+        self.manager.relayBufferSeconds = 120
+        self.assertEqual(self.manager.relayBufferSeconds, 60)
+        self.manager.relayBufferSeconds = 0
+        self.assertEqual(self.manager.relayBufferSeconds, 0)
+
+    def test_browse_media_file_requests_picker(self):
+        requests = []
+        self.manager.browseRequested.connect(lambda: requests.append(True))
+        self.manager.browseMediaFile()
+        self.assertEqual(requests, [True])
+
     def test_relay_log_is_verbose_only_and_bounded(self):
         self.manager._on_relay_log("dropped\n")
         self.assertEqual(self.manager.relayLog, "")

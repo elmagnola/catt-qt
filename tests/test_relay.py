@@ -5,9 +5,10 @@ import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import uuid
 
 from cattqt.relay.media import probe_media
-from cattqt.relay.session import CastSession
+from cattqt.relay.session import CastSession, connect_cast
 
 
 def bare_session():
@@ -52,6 +53,44 @@ class CleanupTests(unittest.TestCase):
         ):
             session.close()
         self.assertEqual(events, ["terminate", "stop"])
+
+
+class ConnectionTests(unittest.TestCase):
+    @mock.patch("cattqt.relay.session.pychromecast")
+    def test_direct_device_lookup_remains_fast_path(self, pychromecast):
+        info = SimpleNamespace(
+            uuid=uuid.uuid4(), model_name="Chromecast",
+            friendly_name="Living room",
+        )
+        pychromecast.discovery.get_device_info.return_value = info
+        cast = pychromecast.get_chromecast_from_host.return_value
+
+        self.assertIs(connect_cast("192.0.2.7", 3), cast)
+
+        pychromecast.get_chromecasts.assert_not_called()
+        cast.wait.assert_called_once_with(timeout=3)
+
+    @mock.patch("cattqt.relay.session.pychromecast")
+    def test_metadata_failure_still_connects_directly(self, pychromecast):
+        pychromecast.discovery.get_device_info.return_value = None
+        cast = pychromecast.get_chromecast_from_host.return_value
+
+        self.assertIs(connect_cast("192.0.2.7", 3), cast)
+
+        host = pychromecast.get_chromecast_from_host.call_args.args[0]
+        self.assertEqual(host, ("192.0.2.7", 8009, None, None, None))
+        cast.wait.assert_called_once_with(timeout=3)
+
+    @mock.patch("cattqt.relay.session.pychromecast")
+    def test_failed_direct_connection_closes_socket(self, pychromecast):
+        pychromecast.discovery.get_device_info.return_value = None
+        cast = pychromecast.get_chromecast_from_host.return_value
+        cast.wait.side_effect = OSError("connection failed")
+
+        with self.assertRaisesRegex(OSError, "connection failed"):
+            connect_cast("192.0.2.7", 3)
+
+        cast.disconnect.assert_called_once_with()
 
 
 class TrackTests(unittest.TestCase):

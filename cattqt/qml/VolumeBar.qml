@@ -14,6 +14,7 @@ RowLayout {
     QQC.ToolButton {
         enabled: bar.ready
         icon.name: bar.muted ? "audio-volume-muted" : "audio-volume-high"
+        icon.color: enabled ? Ember.text : Ember.textDisabled
         implicitWidth: 36
         implicitHeight: 36
         onClicked: cast.toggleMute()

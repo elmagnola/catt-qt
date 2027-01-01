@@ -15,6 +15,7 @@ class CastManager(QObject):
     messageChanged = Signal()
     castFormChanged = Signal()
     relayLogChanged = Signal()
+    browseRequested = Signal()
 
     def __init__(self, settings, fetcher, parent=None):
         super().__init__(parent)
@@ -37,6 +38,7 @@ class CastManager(QObject):
         self._cast_title = ""
         self._cast_transcode = bool(settings["transcode_enabled"])
         self._relay_verbose = bool(settings["relay_verbose"])
+        self._relay_buffer_seconds = int(settings["transcode_buffer_seconds"])
         self._live_fps = int(settings["live_fps"])
         self._live_audio_source = settings["live_audio_source"]
         self._live_restore_portal = bool(settings["live_restore_portal"])
@@ -157,6 +159,20 @@ class CastManager(QObject):
             self._cast_title = value
             self.castFormChanged.emit()
 
+    @Property(int, notify=castFormChanged)
+    def relayBufferSeconds(self):
+        return self._relay_buffer_seconds
+
+    @relayBufferSeconds.setter
+    def relayBufferSeconds(self, value):
+        value = int(value)
+        value = 0 if value <= 0 else max(30, min(60, value))
+        if value != self._relay_buffer_seconds:
+            self._relay_buffer_seconds = value
+            self._settings["transcode_buffer_seconds"] = value
+            config.save(self._settings)
+            self.castFormChanged.emit()
+
     @Property(bool, notify=castFormChanged)
     def castTranscode(self):
         return self._cast_transcode
@@ -225,6 +241,10 @@ class CastManager(QObject):
     @Property(str, notify=relayLogChanged)
     def relayLog(self):
         return "".join(self._relay_log_lines)
+
+    @Slot()
+    def browseMediaFile(self):
+        self.browseRequested.emit()
 
     @Slot()
     def clearRelayLog(self):

@@ -11,108 +11,130 @@ ColumnLayout {
     readonly property bool ready: device !== null
     readonly property bool seekable: ready && device.seekable
     readonly property int step: cast.settings.seek_step_seconds
+    readonly property bool compact: width < 390
 
-    // Single compact row: queue/seek flanks, circular play in the
-    // middle, stop tucked to the right. No tall spacer row.
+    // Symmetric around the primary play target. Long seeks have a larger
+    // target and label; the 10-second, queue and stop controls stay quiet.
     RowLayout {
         Layout.fillWidth: true
-        spacing: Kirigami.Units.smallSpacing
+        Layout.alignment: Qt.AlignHCenter
+        spacing: bar.compact ? 2 : 4
 
-        QQC.ToolButton {
+        component QuietButton: QQC.ToolButton {
+            id: quietButton
+            required property string actionIcon
+            property bool small: true
+
+            implicitWidth: small ? (bar.compact ? 26 : 30) : (bar.compact ? 30 : 32)
+            implicitHeight: implicitWidth
+            Layout.alignment: Qt.AlignVCenter
+            icon.name: actionIcon
+            padding: 0
+
+            background: Rectangle {
+                radius: height / 2
+                color: quietButton.enabled && quietButton.hovered
+                       ? Ember.controlHover : "transparent"
+            }
+            contentItem: Kirigami.Icon {
+                source: quietButton.icon.name
+                implicitWidth: 16
+                implicitHeight: 16
+                color: quietButton.enabled ? Ember.text : Ember.textDisabled
+            }
+        }
+
+        QuietButton {
             visible: bar.ready && bar.device.hasQueue
             enabled: visible
-            icon.name: "media-skip-backward"
-            implicitWidth: 40
-            implicitHeight: 40
+            actionIcon: "media-skip-backward"
+            Accessible.name: "Previous item"
             onClicked: cast.queuePrev()
             QQC.ToolTip.visible: hovered
-            QQC.ToolTip.text: "Previous item in queue"
+            QQC.ToolTip.text: Accessible.name
         }
 
-        QQC.ToolButton {
+        TransportButton {
+            seconds: -30
+            compact: bar.compact
             enabled: bar.seekable
-            icon.name: "media-seek-backward"
-            implicitWidth: 40
-            implicitHeight: 40
-            onClicked: cast.seekRelative(-bar.step)
-            QQC.ToolTip.visible: hovered
-            QQC.ToolTip.text: "Back " + bar.step + " seconds"
+            onClicked: cast.seekRelative(seconds)
         }
 
-        Item {
-            Layout.fillWidth: true
+        TransportButton {
+            seconds: -bar.step
+            compact: bar.compact
+            enabled: bar.seekable
+            onClicked: cast.seekRelative(seconds)
         }
 
         QQC.ToolButton {
             id: playButton
-            implicitWidth: 56
-            implicitHeight: 56
+            objectName: "playButton"
+            implicitWidth: bar.compact ? 54 : 60
+            implicitHeight: implicitWidth
             enabled: bar.ready
+            Accessible.name: bar.ready && bar.device.playing ? "Pause" : "Play"
             onClicked: cast.playPause()
 
             background: Rectangle {
                 radius: width / 2
                 color: !playButton.enabled
-                       ? Qt.rgba(1, 1, 1, 0.08)
-                       : playButton.pressed
-                         ? Qt.darker(Ember.accent, 1.2)
-                         : playButton.hovered
-                           ? Qt.lighter(Ember.accent, 1.12)
-                           : Ember.accent
+                       ? Ember.control
+                       : playButton.down
+                         ? Ember.accentPressed
+                         : playButton.hovered ? Ember.accentHover : Ember.accent
+                border.width: playButton.activeFocus ? 3 : 0
+                border.color: Ember.text
 
-                // Soft halo so the play button reads as the focal point.
-                border.width: playButton.enabled && playButton.hovered ? 2 : 0
-                border.color: Qt.rgba(1, 1, 1, 0.25)
+                Behavior on color { ColorAnimation { duration: 100 } }
             }
 
             contentItem: Kirigami.Icon {
                 source: bar.ready && bar.device.playing
-                        ? "media-playback-pause"
-                        : "media-playback-start"
+                        ? "media-playback-pause" : "media-playback-start"
                 implicitWidth: 28
                 implicitHeight: 28
-                color: playButton.enabled
-                       ? Ember.accentText
-                       : Ember.textDisabled
+                color: playButton.enabled ? Ember.accentText : Ember.textDisabled
             }
 
             QQC.ToolTip.visible: hovered
-            QQC.ToolTip.text: "Play / Pause"
+            QQC.ToolTip.text: Accessible.name
         }
 
-        Item {
-            Layout.fillWidth: true
-        }
-
-        QQC.ToolButton {
+        TransportButton {
+            seconds: bar.step
+            compact: bar.compact
             enabled: bar.seekable
-            icon.name: "media-seek-forward"
-            implicitWidth: 40
-            implicitHeight: 40
-            onClicked: cast.seekRelative(bar.step)
-            QQC.ToolTip.visible: hovered
-            QQC.ToolTip.text: "Forward " + bar.step + " seconds"
+            onClicked: cast.seekRelative(seconds)
         }
 
-        QQC.ToolButton {
+        TransportButton {
+            seconds: 30
+            compact: bar.compact
+            enabled: bar.seekable
+            onClicked: cast.seekRelative(seconds)
+        }
+
+        QuietButton {
             visible: bar.ready && bar.device.hasQueue
             enabled: visible
-            icon.name: "media-skip-forward"
-            implicitWidth: 40
-            implicitHeight: 40
+            actionIcon: "media-skip-forward"
+            Accessible.name: "Next item"
             onClicked: cast.queueNext()
             QQC.ToolTip.visible: hovered
-            QQC.ToolTip.text: "Next item in queue"
+            QQC.ToolTip.text: Accessible.name
         }
 
-        QQC.ToolButton {
+        QuietButton {
+            objectName: "stopButton"
             enabled: bar.ready
-            icon.name: "media-playback-stop"
-            implicitWidth: 40
-            implicitHeight: 40
+            small: false
+            actionIcon: "media-playback-stop"
+            Accessible.name: "Stop"
             onClicked: cast.stop()
             QQC.ToolTip.visible: hovered
-            QQC.ToolTip.text: "Stop"
+            QQC.ToolTip.text: Accessible.name
         }
     }
 

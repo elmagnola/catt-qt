@@ -5,6 +5,7 @@ import org.kde.kirigami as Kirigami
 
 Kirigami.OverlaySheet {
     id: sheet
+    objectName: "optionsSheet"
     title: "Cast options"
     signal logRequested()
 
@@ -18,15 +19,54 @@ Kirigami.OverlaySheet {
             onToggled: cast.castTranscode = checked
         }
 
+        QQC.Label {
+            text: "Forward buffer (seconds)"
+            visible: cast.castMode !== 3
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: cast.castMode !== 3
+
+            QQC.ButtonGroup { id: bufferChoices }
+
+            component BufferChoice: QQC.RadioButton {
+                required property int seconds
+                objectName: "bufferChoice" + seconds
+                text: seconds === 0 ? "Off" : seconds + " s"
+                checked: cast.relayBufferSeconds === seconds
+                QQC.ButtonGroup.group: bufferChoices
+                Layout.fillWidth: true
+                onClicked: cast.relayBufferSeconds = seconds
+                QQC.ToolTip.visible: hovered
+                QQC.ToolTip.text: seconds === 0
+                                  ? "Use the original four-segment limit."
+                                  : "Expose up to " + seconds + " seconds of completed file-relay segments after playback begins."
+            }
+
+            BufferChoice { seconds: 0 }
+            BufferChoice { seconds: 30 }
+            BufferChoice { seconds: 45 }
+            BufferChoice { seconds: 60 }
+        }
+
+        QQC.Label {
+            Layout.fillWidth: true
+            visible: cast.castMode !== 3
+            text: "For file relays: retains earlier segments and exposes more finished segments after playback starts. Restarts may still take time."
+            wrapMode: Text.WordWrap
+            color: Ember.textDim
+            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+        }
+
         QQC.CheckBox {
             text: "Capture verbose relay output"
             checked: cast.relayVerbose
             onToggled: cast.relayVerbose = checked
         }
 
-        QQC.Button {
+        ConsoleButton {
             Layout.fillWidth: true
-            icon.name: "view-list-text"
             text: "View relay output"
             onClicked: sheet.logRequested()
         }
@@ -128,9 +168,9 @@ Kirigami.OverlaySheet {
             onTextEdited: cast.castTitle = text
         }
 
-        QQC.Button {
+        ConsoleButton {
             Layout.fillWidth: true
-            icon.name: "media-playlist-append"
+            prominent: true
             text: cast.castMode === 3 ? "Choose screen && cast" : "Cast now"
             onClicked: {
                 cast.cast();

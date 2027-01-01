@@ -4,10 +4,11 @@ import argparse
 import os
 import sys
 
-from PySide6.QtCore import QLibraryInfo, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtCore import QLibraryInfo, QStandardPaths, QTimer, QUrl
+from PySide6.QtGui import QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from . import __version__, config
 from .castmanager import CastManager
@@ -51,6 +52,29 @@ def apply_style(settings):
         print(f"catt-qt: Qt Quick style '{style}' is not installed, using the default")
 
 
+def browse_media_file(manager):
+    """Use the desktop's native file picker and retain an exact local path."""
+    source = manager.sourceText
+    if os.path.isfile(source):
+        start_directory = os.path.dirname(os.path.abspath(source))
+    elif os.path.isdir(source):
+        start_directory = os.path.abspath(source)
+    else:
+        start_directory = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.HomeLocation
+        )
+    filename, _ = QFileDialog.getOpenFileName(
+        None,
+        "Choose a file to cast",
+        start_directory,
+        "Media files (*.mkv *.mp4 *.m4v *.webm *.ogg *.mp3 *.flac *.wav "
+        "*.aac *.m4a *.opus *.avi *.mov *.wmv *.mpg *.mpeg *.jpg *.jpeg "
+        "*.png *.m3u *.m3u8 *.pls);;All files (*)",
+    )
+    if filename:
+        manager.sourceText = filename
+
+
 def run(arguments=None):
     options = parse_arguments(sys.argv[1:] if arguments is None else arguments)
     settings = config.load()
@@ -65,18 +89,19 @@ def run(arguments=None):
         # a per-session override, deliberately not persisted
         settings["reconnect_volume"] = max(0, min(100, options.reconnect_volume))
 
-    QGuiApplication.setApplicationName("catt-qt")
-    QGuiApplication.setOrganizationName("catt-qt")
-    QGuiApplication.setApplicationVersion(__version__)
-    QGuiApplication.setDesktopFileName("catt-qt")
+    QApplication.setApplicationName("catt-qt")
+    QApplication.setOrganizationName("catt-qt")
+    QApplication.setApplicationVersion(__version__)
+    QApplication.setDesktopFileName("catt-qt")
 
-    application = QGuiApplication(sys.argv)
+    application = QApplication.instance() or QApplication(sys.argv)
     application.setWindowIcon(QIcon(ICON_FILE))
     apply_style(settings)
 
     provider = PreviewProvider()
     fetcher = PreviewFetcher(provider, settings)
     manager = CastManager(settings, fetcher)
+    manager.browseRequested.connect(lambda: browse_media_file(manager))
 
     engine = QQmlApplicationEngine()
     engine.addImageProvider("preview", provider)

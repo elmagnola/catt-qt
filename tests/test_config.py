@@ -43,6 +43,12 @@ class SaveLoadTests(unittest.TestCase):
         saved = json.loads(config.CONFIG_FILE.read_text())
         self.assertEqual(saved["window_width"], 2)
 
+    def test_non_object_settings_fall_back_to_defaults(self):
+        config.CONFIG_FILE.write_text("null")
+        settings = config.load()
+        self.assertEqual(settings["transcode_buffer_seconds"], 30)
+        self.assertEqual(settings["known_hosts"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,42 @@ class TranscodeTests(unittest.TestCase):
         )
         self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "7")
 
+    def test_default_read_ahead_is_30_seconds(self):
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7",
+            relay_settings(transcode_buffer_seconds=30),
+        )
+        self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "20")
+
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7",
+            relay_settings(transcode_buffer_seconds=60),
+        )
+        self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "40")
+
+    def test_zero_and_invalid_read_ahead_settings(self):
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7",
+            relay_settings(transcode_buffer_seconds=0),
+        )
+        self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "4")
+
+        for value in (1, 61, -1, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                transcode.relay_arguments(
+                    "/video.mkv", "192.0.2.7",
+                    relay_settings(transcode_buffer_seconds=value),
+                )
+
+    def test_legacy_segment_count_takes_precedence(self):
+        arguments = transcode.relay_arguments(
+            "/video.mkv", "192.0.2.7",
+            relay_settings(
+                transcode_buffer_seconds=60, transcode_buffer_segments=12,
+            ),
+        )
+        self.assertEqual(arguments[arguments.index("--buffer-segments") + 1], "12")
+
     def test_invalid_buffer_size_is_rejected(self):
         with self.assertRaises(RuntimeError):
             transcode.relay_arguments(

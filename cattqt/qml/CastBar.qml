@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
-import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
 
 // Route selector plus the input and action appropriate for that route.
@@ -22,16 +21,45 @@ ColumnLayout {
             Layout.fillWidth: true
             model: ["Media file", "Media URL", "Web page", "PipeWire screen / window"]
             currentIndex: cast.castMode
+            implicitHeight: 40
             onActivated: cast.castMode = currentIndex
             Accessible.name: "Chromecast input route"
+
+            delegate: QQC.ItemDelegate {
+                width: routeSelector.width
+                contentItem: QQC.Label {
+                    text: modelData
+                    color: Ember.text
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                }
+                highlighted: routeSelector.highlightedIndex === index
+            }
+
+            contentItem: TextInput {
+                leftPadding: Kirigami.Units.largeSpacing
+                rightPadding: routeSelector.indicator.width + Kirigami.Units.smallSpacing
+                text: routeSelector.displayText
+                color: Ember.text
+                readOnly: true
+                clip: true
+                verticalAlignment: TextInput.AlignVCenter
+            }
+
+            background: Rectangle {
+                radius: 8
+                color: routeSelector.pressed ? Ember.controlPressed : Ember.control
+                border.width: routeSelector.activeFocus ? 2 : 1
+                border.color: routeSelector.activeFocus ? Ember.accent : Ember.border
+            }
+
             QQC.ToolTip.visible: hovered
             QQC.ToolTip.text: "Choose the data source sent to the Chromecast"
         }
 
-        QQC.ToolButton {
+        ConsoleButton {
             objectName: "optionsButton"
             text: "Options"
-            display: QQC.AbstractButton.TextOnly
             implicitWidth: 72
             implicitHeight: 40
             onClicked: bar.optionsRequested()
@@ -76,21 +104,22 @@ ColumnLayout {
             restoreMode: Binding.RestoreBindingOrValue
         }
 
-        QQC.ToolButton {
+        ConsoleButton {
+            objectName: "browseButton"
             text: "Browse"
-            display: QQC.AbstractButton.TextOnly
             implicitWidth: 64
             implicitHeight: 40
             visible: bar.mode === 0
             enabled: visible
-            onClicked: fileDialog.open()
+            onClicked: cast.browseMediaFile()
             QQC.ToolTip.visible: hovered
             QQC.ToolTip.text: "Choose a file to cast"
         }
 
-        QQC.Button {
+        ConsoleButton {
             id: castButton
             objectName: "castButton"
+            prominent: true
             text: bar.mode === 3
                   ? "Select & cast"
                   : bar.mode === 2 ? "Cast page"
@@ -99,33 +128,6 @@ ColumnLayout {
             onClicked: cast.cast()
             Accessible.name: "Start Chromecast route"
             Layout.preferredWidth: bar.mode === 3 ? 122 : bar.mode === 1 ? 108 : 92
-            Layout.minimumHeight: 40
-
-            // The desktop style paints buttons from the system palette;
-            // override so the primary action carries the ember accent.
-            background: Rectangle {
-                radius: 8
-                color: !castButton.enabled
-                       ? Qt.lighter(Ember.surface, 1.2)
-                       : castButton.down
-                         ? Qt.darker(Ember.accent, 1.15)
-                         : castButton.hovered
-                           ? Qt.lighter(Ember.accent, 1.1)
-                           : Ember.accent
-            }
-            contentItem: QQC.Label {
-                text: castButton.text
-                color: castButton.enabled ? Ember.accentText : Ember.textDisabled
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
         }
-    }
-
-    FileDialog {
-        id: fileDialog
-        title: "Choose a file to cast"
-        onAccepted: cast.sourceText = decodeURIComponent(
-            selectedFile.toString().replace(/^file:\/\//, ""))
     }
 }

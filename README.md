@@ -38,7 +38,7 @@ Choose a route in the selector below the transport controls:
 
 | Route | Action |
 | --- | --- |
-| **Media file** | Choose **Browse** or enter an absolute path. Single-track H.264 and other supported media keep using `catt`. HEVC and files needing audio/subtitle track control use the integrated relay. |
+| **Media file** | Choose **Browse** to use the desktop's native file chooser, or enter an absolute path. Single-track H.264 and other supported media keep using `catt`. HEVC and files needing audio/subtitle track control use the integrated relay. |
 | **Media URL** | Cast a direct audio/video URL through `catt`. |
 | **Web page** | Cast a web page through `catt`’s site receiver. |
 | **PipeWire screen / window** | Choose **Select & cast**, then pick a monitor, window, screen, or virtual desktop in KDE’s portal dialog. GPU Screen Recorder encodes H.264/AAC directly; the relay does not re-encode it. |
@@ -59,6 +59,7 @@ Audio is mapped directly from the selected MKV stream and copied when it is AAC,
 - **Capture verbose relay output** enables diagnostic logging and is also persisted.
 - **View relay output** opens the log viewer. It is additionally available under **hamburger menu → Relay output**.
 - PipeWire options include capture FPS, PulseAudio/PipeWire audio source, and whether to remember the portal selection. Leave **Remember the portal selection** off to be asked for a source each time.
+- **Forward buffer** selects 30, 45, or 60 seconds of read-ahead for subsequent file-relay casts, or **Off** for the original four completed-segment limit. Progressive seeks still restart production at the target position, so read-ahead can improve continuity but does not guarantee instantaneous seeking.
 
 List audio sources with:
 
@@ -72,7 +73,7 @@ Press the transport **Stop** button to stop both Chromecast playback and the rel
 
 ## File playback modes
 
-The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. Once the Chromecast reports playback, the relay keeps up to four completed segments ahead of the receiver's requests by default, giving short transcode or Wi‑Fi hiccups a small cushion without exposing the live edge during startup. FFmpeg publishes complete segments and playlists atomically, and the relay reuses HTTP/1.1 connections to reduce connection setup overhead.
+The default `progressive` mode starts after the first segment and paces playback from segment zero, even when hardware transcoding is faster than real time. Once the Chromecast reports playback, the relay keeps up to 30 seconds of completed segments ahead of the receiver's requests by default, giving transcode or Wi‑Fi hiccups a bounded cushion without exposing the live edge during startup. FFmpeg publishes complete segments and playlists atomically, and the relay reuses HTTP/1.1 connections to reduce connection setup overhead.
 
 ## Compatibility notes
 
@@ -91,7 +92,7 @@ For normal Chromecast seeking without a relay restart, select `vod` in `~/.confi
   "transcode_mode": "vod",
   "transcode_encoder": "auto",
   "transcode_segment_duration": 1.0,
-  "transcode_buffer_segments": 4,
+  "transcode_buffer_seconds": 30,
   "relay_verbose": false,
   "live_fps": 30,
   "live_audio_source": "default_output",
@@ -104,6 +105,6 @@ For normal Chromecast seeking without a relay restart, select `vod` in `~/.confi
 
 `vod` waits for the complete transcode before playback. A restored or explicitly requested start position automatically selects VOD for that HEVC cast and shows **Preparing seekable transcode…** while it waits.
 
-To tune progressive buffering, edit `~/.config/catt-qt/settings.json` and change `transcode_buffer_segments` (minimum 1). The value is a count of segments, so its time cushion is approximately `transcode_buffer_segments × transcode_segment_duration` seconds. Increase it modestly if short loading spinners persist; larger values use more receiver buffer and can increase burst network traffic. This cannot compensate for an encoder or Wi‑Fi connection that is consistently slower than playback. Standalone relay users can pass `--buffer-segments N` to `catt-qt-relay file`.
+To tune progressive buffering, use **Options → Forward buffer**, or edit `~/.config/catt-qt/settings.json` and set `transcode_buffer_seconds` to 0 or 30–60. Zero retains the original four-segment limit; an explicit `transcode_buffer_segments` override takes precedence. Its time cushion is approximately `transcode_buffer_segments × transcode_segment_duration` seconds. Larger values use more receiver buffer and can increase burst network traffic. This cannot compensate for an encoder or Wi‑Fi connection that is consistently slower than playback. Standalone relay users can pass `--buffer-segments N` to `catt-qt-relay file`.
 
 ![Screenshot](img/mistral.png)
